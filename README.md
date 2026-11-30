@@ -116,7 +116,9 @@ Push the updated workflow to `main`, then check **Actions → Test and deploy Sp
 
 ### TypeSafe AI
 
-Set TYPESAFE_API_KEY in .env and apply changes with docker compose up -d. Reviews apply to newly generated plans. The server sends candidate exercise names, classifications, set targets and available equipment to TypeSafe's Jev API. Workout logs, weights and images are stored locally. The preview's **How this workout was selected** section shows the current exercise patterns, any fallback reason, and the balance and equipment scores returned for each candidate. Of the candidates that meet both thresholds, the app selects the one with the highest balance score. If the request fails, the scores miss the thresholds, or the key is absent, the app keeps the highest-ranked rule-based plan. [TypeSafe API](https://docs.typesafe.ai/introduction/quickstart)
+Set TYPESAFE_API_KEY in .env and apply changes with docker compose up -d. Reviews apply to newly generated plans. The server sends candidate exercise names, classifications, set targets and available equipment to TypeSafe's Jev API. Workout logs, weights and images are stored locally. Of the candidates that meet both thresholds, the app selects the one with the highest balance score. If the request fails, the scores miss the thresholds, or the key is absent, the app uses its highest-ranked rule-based plan. [TypeSafe API](https://docs.typesafe.ai/introduction/quickstart)
+
+In the same request, Jev compares the available orders for each candidate. The orders put explosive and multi-joint exercises before accessory and core work. Where possible, the app offers sequences that spread work across muscle groups or reduce equipment changes. Jev considers those trade-offs and the planned set targets. The app uses the default order when Jev has no usable order choice. The numbered preview and guided workout follow the saved order, and replacements keep their positions. Expand **How this workout was selected and ordered** for the order explanation and the original balance and equipment scores. [TypeSafe Choice](https://docs.typesafe.ai/primitives/choice)
 
 ### Telegram reminders
 

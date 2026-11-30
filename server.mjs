@@ -148,14 +148,15 @@ async function api(db, request, path, typesafeKey, appState) {
         fail('This exercise changed. Refresh and try again.', 409);
       }
       const { gear, excluded } = getSettings(db);
-      const options = swapOptions(workout.kind, workout.plan, data.index, gear, completedWorkouts(db), excluded);
+      const saved = db.prepare('SELECT content FROM workout_reviews WHERE workout=?').get(workout.id);
+      const review = saved ? JSON.parse(saved.content) : {};
+      const options = swapOptions(workout.kind, workout.plan, data.index, gear, completedWorkouts(db), excluded,
+        review.sequence?.slots);
       if (path === '/api/swaps') return options;
       const replacement = options.find(exercise => exercise.id === data.exercise);
       if (!replacement) fail('Select a compatible replacement.');
       workout.plan[data.index] = swapPrescription(workout.plan[data.index], replacement);
       db.prepare('UPDATE workouts SET plan=? WHERE id=?').run(JSON.stringify(workout.plan), workout.id);
-      const saved = db.prepare('SELECT content FROM workout_reviews WHERE workout=?').get(workout.id);
-      const review = saved ? JSON.parse(saved.content) : {};
       db.prepare('INSERT OR REPLACE INTO workout_reviews VALUES(?, ?)').run(workout.id, JSON.stringify({ ...review, modified: true }));
       return overview(db);
     });

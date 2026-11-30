@@ -242,7 +242,7 @@ function home() {
     '<span>' + icon('clock', 16) + (target ? target + ' min target' : 'About ' + data.standardEstimates[pick] + ' min') +
     '</span></div><div class="workout-types" role="group" aria-label="Workout type">' + types + '</div>' +
     button('Generate workout', 'generate', 'play') + '<p class="ai-status">' +
-    (data.aiConfigured ? 'TypeSafe AI review configured' : 'Rule-based planning · TypeSafe AI is off') + '</p></div></section>' +
+    (data.aiConfigured ? 'TypeSafe AI reviews the plan and exercise order' : 'Rule-based planning · TypeSafe AI is off') + '</p></div></section>' +
     historyCard() + '</div><aside class="dashboard-side">' + weeklyCard() + rotationCard() + '</aside></div>';
 }
 function sourceText(workout) {
@@ -265,12 +265,24 @@ function planReview(workout) {
   const status = messages[review?.status] || (workout.source === 'rules'
     ? 'This saved workout used the rule-based planner.'
     : 'Detailed scores were unavailable when this plan was saved.');
+  const sequence = review?.sequence;
+  const sequenceDescriptions = {
+    main_first: '',
+    spread_effort: ' This order spaces out exercises that use related muscles where possible.',
+    equipment_flow: ' This order groups exercises with the same equipment where possible.',
+  };
+  const order = sequence ? '<h3>Exercise order</h3><p>' +
+    (sequence.source === 'jev' ? 'TypeSafe AI chose this order.' : 'The app used its default order.') +
+    (review.modified ? ' The original order placed' : ' The order places') +
+    ' explosive and multi-joint movements first, followed by accessory exercises and core work.' +
+    (sequenceDescriptions[sequence.strategy] || '') +
+    (review.modified ? ' Replacements kept their original positions.' : '') + '</p>' : '';
   const percent = value => Math.round(value * 100) + '%';
   const scores = review?.scores?.map(score => '<tr><th scope="row">Candidate ' + (score.index + 1) +
     (score.index === review.selected ? ' <small>' + (review.modified ? 'Original choice' : 'Selected') + '</small>' : '') +
     '</th><td>' + percent(score.balance) + '</td><td>' + percent(score.compatibility) + '</td></tr>').join('');
-  return '<details class="plan-review"><summary>How this workout was selected</summary><p>' + status +
-    (review?.modified ? ' Exercise swaps changed the original plan.' : '') + '</p>' +
+  return '<details class="plan-review"><summary>How this workout was selected and ordered</summary><p>' + status +
+    (review?.modified ? ' Exercise swaps changed the original plan.' : '') + '</p>' + order +
     '<h3>Movement patterns in this plan</h3><ul>' + [...patterns].map(([pattern, count]) =>
       '<li>' + safe(pattern) + (count > 1 ? ' × ' + count : '') + '</li>').join('') + '</ul>' +
     (scores ? '<h3>' + (review.modified ? 'Original TypeSafe review' : 'TypeSafe review') +
@@ -283,13 +295,13 @@ function preview(workout) {
   const needsSwap = workout.plan.some(slot => excluded.has(slot.id));
   const lines = workout.plan.map((slot, index) => {
     const item = exercises.get(slot.id);
-    return '<div class="exercise-row">' + photo(item) + '<div class="row-copy"><strong>' + safe(item.name) +
+    return '<div class="exercise-row">' + photo(item) + '<div class="row-copy"><strong>' + (index + 1) + '. ' + safe(item.name) +
       '</strong><span>' + safe(item.muscle) + ' · ' + safe(item.gear.join(' + ')) + '</span>' +
       (excluded.has(item.id) ? '<span class="exclusion-label">Excluded from routine</span>' : '') + '</div><span class="set-target">' +
       slot.sets + ' × ' + slot.reps + (item.timed ? ' sec' : '') + '</span>' +
       button('Swap', 'swaps', 'swap', 'secondary compact', 'data-index="' + index + '"') + '</div>';
   }).join('');
-  return title(labels[workout.kind], 'Preview your workout and swap individual exercises.') +
+  return title(labels[workout.kind], 'Work through the exercises in order. You can swap exercises before starting.') +
     '<section class="panel session-panel"><div class="session-header"><div><h2>Workout plan</h2><p>' + workout.plan.length +
     ' exercises · ' + workout.totalSets + ' sets · About ' + workout.estimatedMinutes + ' min</p><p>' + sourceText(workout) + '</p></div>' +
     button('Discard', 'discard-preview', null, 'subtle compact') + '</div><div class="exercise-list">' + lines +

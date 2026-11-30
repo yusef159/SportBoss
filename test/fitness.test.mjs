@@ -157,26 +157,45 @@ test('lower-body candidates and swaps cover quads, hamstrings, glutes, calves an
   assert.ok(legacySwaps.every(exercise => exercise.bucket === 'hip'));
 });
 
-test('Jev chooses a credible alternative and falls back on invalid responses', async () => {
+test('Jev chooses a credible plan and order, with a default when the order answer is invalid', async () => {
   const plans = candidates('upper', defaults.gear, []);
-  const select = await selectPlan('upper', defaults.gear, plans, 'mock-key', async (url, options) => {
+  const review = choice => async (url, options) => {
     assert.equal(url, 'https://api.typesafe.ai/v1/systemone');
     const body = JSON.parse(options.body);
-    assert.equal(Object.keys(body.questions).length, plans.length * 2);
+    const order = body.questions.sequence1;
+    assert.equal(order.type, 'choice');
+    assert.ok(order.criteria[choice] || choice === 'unknown');
+    for (const option of Object.values(order.criteria)) {
+      assert.deepEqual(option.split(' → ').sort(), plans[1].map(({ id }) => byId.get(id).name).sort());
+    }
     const answers = Object.fromEntries(plans.flatMap((_, index) => [
       ['balance' + index, { type: 'noul', noul: index === 1 ? .95 : .75 }],
       ['compatibility' + index, { type: 'noul', noul: .98 }],
     ]));
+    answers.sequence1 = { type: 'choice', choice };
     return { ok: true, json: async () => ({ model: 'jev-mock', answers }) };
-  });
+  };
+  const select = await selectPlan('upper', defaults.gear, plans, 'mock-key', review('equipment_flow'));
   assert.equal(select.source, 'jev');
-  assert.deepEqual(select.plan, plans[1]);
+  assert.deepEqual(select.plan, select.review.sequence.slots.map(slot => plans[1][slot]));
+  assert.deepEqual([...select.plan].sort((a, b) => a.id.localeCompare(b.id)),
+    [...plans[1]].sort((a, b) => a.id.localeCompare(b.id)));
+  assert.equal(select.review.sequence.source, 'jev');
+  assert.equal(select.review.sequence.strategy, 'equipment_flow');
   assert.equal(select.review.selected, 1);
   assert.equal(select.review.model, 'jev-mock');
   assert.equal(select.review.scores.length, plans.length);
-  assert.deepEqual(await selectPlan('upper', defaults.gear, plans, 'mock-key', async () => {
+  const invalid = await selectPlan('upper', defaults.gear, plans, 'mock-key', review('unknown'));
+  assert.equal(invalid.source, 'jev');
+  assert.equal(invalid.review.sequence.source, 'rules');
+  assert.notDeepEqual(invalid.plan, select.plan);
+  const fallback = await selectPlan('upper', defaults.gear, plans, 'mock-key', async () => {
     throw new Error('Unavailable');
-  }), { plan: plans[0], source: 'rules', review: { status: 'unavailable' } });
+  });
+  assert.equal(fallback.source, 'rules');
+  assert.equal(fallback.review.status, 'unavailable');
+  assert.equal(fallback.review.sequence.strategy, 'main_first');
+  assert.deepEqual(fallback.plan, fallback.review.sequence.slots.map(slot => plans[0][slot]));
 });
 
 test('Jerusalem dates account for daylight saving and local midnight', () => {
@@ -333,8 +352,8 @@ test('reminders send once per scheduled Jerusalem day and skip completed days', 
   assert.equal(messages.length, 1);
 });
 
-async function startServer(directory) {
-  const instance = createApp({ dataDir: directory, username: 'test', password: 'test-password' });
+async function startServer(directory, typesafeKey) {
+  const instance = createApp({ dataDir: directory, username: 'test', password: 'test-password', typesafeKey });
   instance.listen(0, '127.0.0.1');
   await once(instance, 'listening');
   const base = 'http://127.0.0.1:' + instance.address().port;
@@ -354,6 +373,46 @@ async function startServer(directory) {
     await closed;
   } };
 }
+test('the saved Jev exercise order drives swaps and training after a restart', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'sportboss-sequence-'));
+  let server = await startServer(directory, 'mock-key');
+  t.after(async () => { await server.stop(); await rm(directory, { recursive: true, force: true }); });
+  const fetchRequest = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', (url, options) => {
+    if (url !== 'https://api.typesafe.ai/v1/systemone') return fetchRequest(url, options);
+    const { questions } = JSON.parse(options.body);
+    const answers = Object.fromEntries(Object.entries(questions).map(([name, question]) => [name,
+      question.type === 'choice' ? { type: 'choice', choice: 'equipment_flow' } : { type: 'noul', noul: .95 },
+    ]));
+    return Response.json({ model: 'jev-mock', answers });
+  });
+  const [generated, { pending }] = await server.request('/api/generate', { kind: 'upper' });
+  assert.equal(generated, 200);
+  assert.equal(pending.review.sequence.source, 'jev');
+  assert.notEqual(pending.review.sequence.slots[0], 0);
+
+  await server.stop();
+  server = await startServer(directory);
+  assert.deepEqual((await server.request('/api/overview'))[1].pending.plan, pending.plan);
+  const { id, plan } = pending;
+  const [swapStatus, choices] = await server.request('/api/swaps', { id, index: 0, from: plan[0].id });
+  assert.equal(swapStatus, 200);
+  assert.ok(choices.length);
+  assert.ok(choices.every(exercise => exercise.muscle === byId.get(plan[0].id).muscle));
+  const [started, active] = await server.request('/api/start', { id });
+  assert.equal(started, 200);
+  assert.equal(active.pending.next.id, plan[0].id);
+  let workout = active.pending;
+  for (let ordinal = 0; ordinal < plan[0].sets; ordinal++) {
+    const kg = byId.get(plan[0].id).gear.includes('Bodyweight') ? 0 : 5;
+    const [logged, updated] = await server.request('/api/set', { id, ordinal, kg, reps: plan[0].reps });
+    assert.equal(logged, 200);
+    workout = updated.pending;
+    await server.request('/api/skip-rest', { id, until: workout.rest_until });
+  }
+  assert.equal(workout.next.id, plan[1].id);
+});
+
 test('reset requires confirmation and clears saved training data', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'sportboss-reset-'));
   const server = await startServer(directory);
