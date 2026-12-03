@@ -5,12 +5,13 @@ import { stat } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { byId, catalog, equipment, kinds, swapPrescription } from './lib/catalog.mjs';
+import { newBadges } from './lib/badges.mjs';
 import { candidates, durationOptions, selectPlan, swapOptions } from './lib/planner.mjs';
 import { startReminders } from './reminders.mjs';
 import { strengthProgression } from './lib/strength-progression.mjs';
 import {
   awardWeeklyGoal, completedWorkouts, describeWorkout, exerciseTrend, getSettings, openDatabase,
-  overview, pendingWorkout, saveSettings, summary, transaction, workoutById,
+  overview, pendingWorkout, saveSettings, summary, trainingBadges, transaction, workoutById,
 } from './lib/storage.mjs';
 
 const root = fileURLToPath(new URL('./public/', import.meta.url));
@@ -101,8 +102,21 @@ async function api(db, request, path, typesafeKey, appState) {
       saveSettings(db, { ...settings, split, gear: equipment.filter(item => gear.includes(item)), goal, rest,
         duration: duration ?? settings.duration });
       const now = Date.now();
+      const before = trainingBadges(db, now);
       const weeklyGoalReached = awardWeeklyGoal(db, goal, now);
-      return { ...overview(db, now), weeklyGoalReached };
+      const result = overview(db, now);
+      return { ...result, weeklyGoalReached, newBadges: newBadges(before, result.progress.badges) };
+    });
+  }
+  if (path === '/api/reward-style') {
+    return transaction(db, () => {
+      const now = Date.now();
+      const { style } = data;
+      if (style !== 'default' && !trainingBadges(db, now).some(badge => badge.earnedOn && badge.styles.includes(style))) {
+        fail('Unlock this Home style before equipping it.');
+      }
+      saveSettings(db, { ...getSettings(db), rewardStyle: style });
+      return overview(db, now);
     });
   }
   if (path === '/api/exercise-preference') {
@@ -196,12 +210,16 @@ async function api(db, request, path, typesafeKey, appState) {
       if (workout.rest_until > now) fail('Finish or skip the rest timer first.', 409);
       db.prepare('INSERT INTO sets VALUES(?, ?, ?, ?, ?)').run(id, ordinal, exercise.id, kg, reps);
       const done = ordinal + 1 === detail.totalSets;
+      const before = done ? trainingBadges(db, now) : null;
       const { goal, rest } = getSettings(db);
       db.prepare('UPDATE workouts SET finished=?, rest_until=? WHERE id=?').run(
         done ? now : null, done ? null : now + rest * 1000, id,
       );
       const weeklyGoalReached = done && awardWeeklyGoal(db, goal, now);
-      return { ...overview(db, now), weeklyGoalReached, summary: done ? summary(db, workoutById(db, id)) : null };
+      const result = overview(db, now);
+      if (!done) return { ...result, weeklyGoalReached, summary: null };
+      return { ...result, weeklyGoalReached, newBadges: newBadges(before, result.progress.badges),
+        summary: summary(db, workoutById(db, id)) };
     });
   }
   fail('Page not found.', 404);

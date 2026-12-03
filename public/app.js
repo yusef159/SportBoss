@@ -24,6 +24,7 @@ const icons = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   minus: '<path d="M5 12h14"/>',
   trophy: '<path d="M8 3h8v7a4 4 0 0 1-8 0V3Zm0 2H4v2a4 4 0 0 0 4 4m8-6h4v2a4 4 0 0 1-4 4m-4 3v5m-4 2h8"/>',
+  lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/>',
   flame: '<path d="M12 22a7 7 0 0 0 7-7c0-4-2-7-4-9 .5 3-1 4-2 4-2 0-3-3-2-8-4 3-6 8-6 13a7 7 0 0 0 7 7Z"/><path d="M12 22a3 3 0 0 0 3-3c0-2-2-4-3-5-1 1-3 3-3 5a3 3 0 0 0 3 3Z"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',
 };
@@ -31,6 +32,8 @@ const icon = (name, size = 20) => '<svg aria-hidden="true" width="' + size + '" 
 const labels = { upper: 'Upper Body', lower: 'Lower Body', full: 'Full Body' };
 const descriptions = { upper: 'Chest, back, shoulders, biceps, triceps & abs', lower: 'Quads, hamstrings, glutes, calves & abs', full: 'Upper and lower body in one session' };
 const gearOptions = ['Bodyweight', 'Dumbbells', 'Bench', 'Cable', 'Machine'];
+const badgeIcons = { workouts: 'trophy', goalWeeks: 'calendar', streak: 'flame', weights: 'dumbbell' };
+const homeStyles = { default: 'SportBoss green', ember: 'Ember', glacier: 'Glacier', orchid: 'Orchid', spotlight: 'Spotlight header' };
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
 const notice = document.querySelector('#notice');
@@ -109,12 +112,22 @@ function showWorkoutPopup(content, duration) {
 function streakLength(weeks) {
   return weeks + (weeks === 1 ? ' week' : ' weeks');
 }
+function confetti(count, distance, spread) {
+  const particles = Array.from({ length: count }, (_, index) => '<span style="--spark-angle:' + Math.round(index * 360 / count) +
+    'deg;--spark-distance:' + (distance + index % 4 * spread) + 'px"></span>').join('');
+  return '<span class="weekly-confetti" aria-hidden="true">' + particles + '</span>';
+}
 function showWeeklyGoal(streak) {
-  const confetti = Array.from({ length: 14 }, (_, index) => '<span style="--spark-angle:' + Math.round(index * 360 / 14) +
-    'deg;--spark-distance:' + (70 + index % 4 * 15) + 'px"></span>').join('');
-  showWorkoutPopup('<div class="exercise-popup-card weekly-celebration"><span class="weekly-confetti" aria-hidden="true">' + confetti +
-    '</span><span class="exercise-popup-check">' + icon('flame', 28) + '</span><strong>Weekly goal reached!</strong><span>' +
+  showWorkoutPopup('<div class="exercise-popup-card weekly-celebration">' + confetti(14, 70, 15) +
+    '<span class="exercise-popup-check">' + icon('flame', 28) + '</span><strong>Weekly goal reached!</strong><span>' +
     streakLength(streak) + ' in a row</span></div>', 3800);
+}
+function showBadgeCelebration(badges, weeklyGoalReached, streak) {
+  const title = badges.length === 1 ? 'Badge unlocked!' : 'Badges unlocked!';
+  showWorkoutPopup('<div class="exercise-popup-card badge-celebration">' + confetti(28, 76, 18) +
+    '<span class="badge-seal" aria-hidden="true">' + icon(badgeIcons[badges[0].category], 38) + '</span><strong>' + title +
+    '</strong><ul class="badge-celebration-names">' + badges.map(badge => '<li>' + safe(badge.name) + '</li>').join('') +
+    '</ul>' + (weeklyGoalReached ? '<span>Weekly goal reached · ' + streakLength(streak) + ' in a row</span>' : '') + '</div>', 5200);
 }
 function enableWorkoutAudio() {
   const Context = window.AudioContext || window.webkitAudioContext;
@@ -208,6 +221,46 @@ function weeklyCard() {
     '</div><div class="week-streak">' + icon('flame', 21) + '<span>Current streak</span><strong>' +
     streakLength(weeklyGoal.streak) + '</strong></div></section>';
 }
+function badgeRequirement({ category, target }) {
+  if (category === 'streak') return 'Meet your goal ' + target + ' weeks in a row';
+  if (category === 'goalWeeks') return 'Meet your goal in any ' + target + ' weeks';
+  if (category === 'weights') return 'Lift heavier on ' + target + (target === 1 ? ' exercise' : ' exercises');
+  return 'Finish ' + target + (target === 1 ? ' workout' : ' workouts');
+}
+function badgeRow(badge, showRequirement = false) {
+  const earned = Boolean(badge.earnedOn);
+  const styles = badge.styles.map(style => homeStyles[style]).join(', ');
+  return '<li class="badge-row' + (earned ? ' earned' : '') + '"><span class="badge-token badge-' +
+    safe(badge.category) + '">' + icon(earned ? badgeIcons[badge.category] : 'lock', 17) + '</span><span><strong>' +
+    safe(badge.name) + '</strong>' + (showRequirement ? '<small>' + badgeRequirement(badge) +
+      (styles ? ' · ' + safe(styles) : '') + '</small>' : '') + '</span>' +
+    (showRequirement ? '<small class="badge-status">' + (earned ? 'Earned' : badge.progress + '/' + badge.target) + '</small>' : '') + '</li>';
+}
+function badgesCard(open) {
+  const badges = data.progress.badges;
+  const earned = badges.filter(badge => badge.earnedOn);
+  const recent = [...earned].reverse().sort((a, b) => b.earnedOn.localeCompare(a.earnedOn)).slice(0, 3);
+  const next = badges.filter(badge => !badge.earnedOn)
+    .sort((a, b) => b.progress / b.target - a.progress / a.target)[0];
+  const activeStyle = data.settings.rewardStyle || 'default';
+  const unlockedStyles = earned.flatMap(badge => badge.styles);
+  const styles = ['default', ...unlockedStyles].map(style =>
+    '<button type="button" class="button secondary compact" data-action="reward-style" data-style="' + style +
+    '" aria-pressed="' + (style === activeStyle) + '">' + safe(homeStyles[style]) + '</button>').join('');
+  return '<section class="panel widget badges-widget" aria-labelledby="badges-title"><div class="widget-title">' +
+    '<span class="icon-box">' + icon('trophy') + '</span><h2 id="badges-title">Badges</h2><span class="badge-count">' +
+    earned.length + ' / ' + badges.length + ' earned</span></div>' +
+    (recent.length ? '<ul class="badge-list" aria-label="Recently earned badges">' + recent.map(badge => badgeRow(badge)).join('') + '</ul>' : '') +
+    (next ? '<div class="badge-next"><div><strong>Next · ' + safe(next.name) + '</strong><span>' + next.progress + ' / ' +
+      next.target + '</span></div><progress aria-label="' + safe(next.name) + ' progress" value="' + next.progress +
+      '" max="' + next.target + '"></progress><small>' + badgeRequirement(next) + '</small></div>' :
+      '<p class="badge-next">You earned every badge.</p>') +
+    '<details id="badge-collection"' + (open ? ' open' : '') + '><summary>View all badges</summary>' +
+    '<ul class="badge-list">' + badges.map(badge => badgeRow(badge, true)).join('') + '</ul>' +
+    '<p class="badge-rule">Weight badges compare completed workouts. Lift more weight with at least as many reps or seconds as a previous loaded set. Each exercise counts once.</p>' +
+    (unlockedStyles.length ? '<div class="badge-styles"><h3>Home style</h3><div role="group" aria-label="Home style">' +
+      styles + '</div></div>' : '') + '</details></section>';
+}
 function rotationCard() {
   const bars = Object.entries(data.progress.rotation).map(([scope, item]) => {
     const percent = item.total ? Math.round(item.used.length / item.total * 100) : 0;
@@ -227,15 +280,17 @@ function historyCard() {
   return '<section class="panel widget"><div class="widget-title"><span class="icon-box">' + icon('calendar') +
     '</span><h2>Workout history</h2></div>' + (rows || '<div class="empty">Your completed workouts will appear here.</div>') + '</section>';
 }
-function home() {
+function home(badgesOpen) {
   const pick = selectedKind || data.recommendation;
   const target = data.settings.duration;
   const types = Object.keys(labels).map(kind => '<button type="button" class="type-option" data-action="select" data-kind="' +
     kind + '" aria-pressed="' + (pick === kind) +
     '">' + icon(kind, 18) + '<span>' + labels[kind] + '</span></button>').join('');
-  return title('Training Hub', 'Plan your next workout and track your progress.',
+  const rewardStyle = data.settings.rewardStyle || 'default';
+  return '<div class="home-theme" data-reward-style="' + safe(rewardStyle) + '">' +
+    title('Training Hub', 'Plan your next workout and track your progress.',
     '<div class="date-chip">' + icon('calendar', 17) + safe(dateLong(data.progress.today)) + '</div>') +
-    '<div class="dashboard"><div class="dashboard-main"><section class="hero panel"><div class="hero-image"></div><div class="hero-copy"><span class="eyebrow">' +
+    '<div class="dashboard"><section class="hero panel"><div class="hero-image"></div><div class="hero-copy"><span class="eyebrow">' +
     icon('target', 15) + (pick === data.recommendation ? 'Recommended workout' : 'Selected workout') +
     '</span><h2>' + labels[pick] + '</h2><p>' + descriptions[pick] + '</p><div class="hero-metrics">' +
     (target ? '' : '<span>' + icon('dumbbell', 17) + data.standardCounts[pick] + ' exercises</span>') +
@@ -243,7 +298,8 @@ function home() {
     '</span></div><div class="workout-types" role="group" aria-label="Workout type">' + types + '</div>' +
     button('Generate workout', 'generate', 'play') + '<p class="ai-status">' +
     (data.aiConfigured ? 'TypeSafe AI reviews the plan and exercise order' : 'Rule-based planning · TypeSafe AI is off') + '</p></div></section>' +
-    historyCard() + '</div><aside class="dashboard-side">' + weeklyCard() + rotationCard() + '</aside></div>';
+    '<aside class="dashboard-side">' + weeklyCard() + badgesCard(badgesOpen) + rotationCard() + '</aside>' +
+    historyCard() + '</div></div>';
 }
 function sourceText(workout) {
   if (workout.review?.modified) return 'Manually adjusted workout';
@@ -705,6 +761,8 @@ function recapPanel(result) {
   return '<div class="summary-metrics"><div><strong>' + duration(result.duration) + '</strong><span>Duration</span></div><div><strong>' +
     result.count + '</strong><span>Exercises</span></div><div><strong>' + result.sets + '</strong><span>Sets logged</span></div></div>' +
     '<div class="summary-timing">' + workoutTiming(result) + '<small>Jerusalem time</small></div>' +
+    (result.newBadges?.length ? '<div class="recap-badges"><h3>Badges unlocked</h3><ul class="badge-list">' +
+      result.newBadges.map(badge => badgeRow(badge, true)).join('') + '</ul></div>' : '') +
     '<h3>Achievements</h3>' + (result.achievements.length ? result.achievements.map(item =>
       '<div class="record"><span><strong>' + safe(exercises.get(item.id)?.name || item.id) + '</strong><small>' + safe(item.kind) +
       '</small></span><strong>' + (item.gain === null ? 'First log' : '+' + item.gain + ' ' + safe(item.unit)) + '</strong></div>').join('') :
@@ -743,7 +801,7 @@ function render() {
     app.innerHTML = training(data.pending);
     wireTraining();
   } else if (data.pending) app.innerHTML = preview(data.pending);
-  else app.innerHTML = home();
+  else app.innerHTML = home(document.querySelector('#badge-collection')?.open);
   if (view === 'progress' || view === 'library') void loadStrength();
 }
 async function loadStrength() {
@@ -773,12 +831,13 @@ function clearStrength() {
 async function mutation(path, body) {
   data = await api(path, body);
   if (data.summary) {
-    recap = data.summary;
+    recap = { ...data.summary, newBadges: data.newBadges };
     selectedKind = undefined;
     clearStrength();
   }
   render();
-  if (data.weeklyGoalReached) showWeeklyGoal(data.progress.weeklyGoal.streak);
+  if (data.newBadges?.length) showBadgeCelebration(data.newBadges, data.weeklyGoalReached, data.progress.weeklyGoal.streak);
+  else if (data.weeklyGoalReached) showWeeklyGoal(data.progress.weeklyGoal.streak);
 }
 document.addEventListener('click', async event => {
   const control = event.target.closest('[data-action]');
@@ -828,7 +887,7 @@ document.addEventListener('click', async event => {
     return;
   }
   if (action === 'confirm-reset-data') {
-    showDialog('Reset training data?', '<p>This permanently deletes your workout history and current workout, and restores default training preferences.</p>' +
+    showDialog('Reset training data?', '<p>This permanently deletes your workout history, current workout, and badges, and restores default training preferences.</p>' +
       '<p id="reset-data-error" role="alert" hidden></p>' +
       '<div class="dialog-actions">' + button('Cancel', 'close', null, 'secondary', 'autofocus') +
       button('Reset data', 'reset-data', null, 'danger') + '</div>');
@@ -861,9 +920,16 @@ document.addEventListener('click', async event => {
       notify('Training data reset.');
     }
     if (action === 'skip-rest') await mutation('skip-rest', { id, until: workout.rest_until });
+    if (action === 'reward-style' && control.getAttribute('aria-pressed') !== 'true') {
+      await mutation('reward-style', { style: control.dataset.style });
+      app.querySelector('[data-style="' + CSS.escape(control.dataset.style) + '"]')?.focus({ preventScroll: true });
+      notify('Home style updated.');
+    }
     if (action === 'complete') {
       await mutation('set', { id, ordinal: workout.sets.length, ...activeValues });
-      if (!data.weeklyGoalReached && workout.next.set === workout.next.sets) showExerciseComplete(workout.next.id);
+      if (!data.weeklyGoalReached && !data.newBadges?.length && workout.next.set === workout.next.sets) {
+        showExerciseComplete(workout.next.id);
+      }
       if (recap) window.scrollTo(0, 0);
       else app.querySelector('#rest-banner:not([hidden])')?.scrollIntoView({ block: 'nearest' });
     }

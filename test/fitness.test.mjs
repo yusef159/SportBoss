@@ -227,6 +227,10 @@ test('weekly goals extend a streak in Jerusalem and a missed week breaks it', as
   assert.deepEqual(status(reached), { target: 2, reached: true, streak: 2 });
   assert.deepEqual(status(monday + 7 * 86400000), { target: 4, reached: false, streak: 2 });
   assert.deepEqual(status(monday + 14 * 86400000), { target: 4, reached: false, streak: 0 });
+  const badges = overview(db, monday + 14 * 86400000).progress.badges;
+  assert.equal(badges.find(badge => badge.id === 'on-a-roll').earnedOn, '2026-06-08');
+  assert.equal(badges.find(badge => badge.id === 'four-week-streak').progress, 0);
+  assert.equal(badges.find(badge => badge.id === 'showing-up').progress, 2);
 });
 
 test('existing workout history seeds weekly achievements once using the saved goal', async t => {
@@ -480,14 +484,54 @@ test('completing a workout returns the weekly goal celebration once', async t =>
     assert.equal(status, 200);
     return { result, set };
   };
-  assert.equal((await finish()).result.weeklyGoalReached, false);
+  const first = await finish();
+  assert.equal(first.result.weeklyGoalReached, false);
+  assert.deepEqual(first.result.newBadges.map(badge => badge.id), ['first-session']);
+  const [, duplicate] = await request('/api/set', first.set);
+  assert.equal(duplicate.newBadges, undefined);
+  assert.equal(duplicate.progress.badges.find(badge => badge.id === 'first-session').progress, 1);
+  assert.equal((await request('/api/reward-style', { style: 'ember' }))[0], 400);
   const { result, set } = await finish();
   assert.equal(result.weeklyGoalReached, true);
   assert.deepEqual(result.progress.weeklyGoal, { target: 2, reached: true, streak: 1 });
   assert.equal((await request('/api/set', set))[1].weeklyGoalReached, undefined);
-  assert.equal((await finish()).result.weeklyGoalReached, false);
+  const third = await finish();
+  assert.equal(third.result.weeklyGoalReached, false);
+  assert.deepEqual(third.result.newBadges.map(badge => badge.id), ['momentum']);
+  const [styleStatus, styleResult] = await request('/api/reward-style', { style: 'ember' });
+  assert.equal(styleStatus, 200);
+  assert.equal(styleResult.settings.rewardStyle, 'ember');
   const [, settings] = await request('/api/settings', { ...defaults, goal: 4 });
   assert.deepEqual(settings.progress.weeklyGoal, { target: 2, reached: true, streak: 1 });
+  assert.equal(settings.settings.rewardStyle, 'ember');
+});
+
+test('weight badges require a heavier comparable set in a later completed workout', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'sportboss-badge-weights-'));
+  const db = openDatabase(directory);
+  t.after(async () => { db.close(); await rm(directory, { recursive: true, force: true }); });
+  const workout = db.prepare("INSERT INTO workouts(kind,plan,source,started,finished) VALUES('full','[]','rules',?,?)");
+  const set = db.prepare('INSERT INTO sets VALUES (?, ?, ?, ?, ?)');
+  const start = Date.parse('2026-06-08T12:00:00Z');
+  const curl = 'hammer-curl';
+  const carry = 'farmer-s-carry';
+  const complete = (minute, sets, finished = true) => {
+    const time = start + minute * 60000;
+    const { lastInsertRowid: id } = workout.run(time, finished ? time : null);
+    sets.forEach(([exercise, kg, reps], ordinal) => set.run(id, ordinal, exercise, kg, reps));
+  };
+  const weights = () => overview(db, start + 600000).progress.badges.filter(badge => badge.category === 'weights');
+  complete(1, [[curl, 0, 8], [curl, 10, 8], [curl, 12, 8], [carry, 10, 30]]);
+  complete(2, [[curl, 14, 7], [carry, 12, 29]]);
+  assert.equal(weights()[0].earnedOn, null);
+  complete(3, [[curl, 14, 8], [carry, 12, 30]]);
+  complete(4, [[curl, 16, 8]]);
+  complete(5, [['goblet-squat', 10, 8]]);
+  complete(6, [['goblet-squat', 12, 8]], false);
+  const [first, second] = weights();
+  assert.equal(first.earnedOn, '2026-06-08');
+  assert.equal(second.progress, 2);
+  assert.equal(second.earnedOn, null);
 });
 
 test('exercise exclusions persist and apply to generation, swaps and rotation', async t => {
