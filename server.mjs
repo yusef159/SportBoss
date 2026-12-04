@@ -10,7 +10,7 @@ import { candidates, durationOptions, selectPlan, swapOptions } from './lib/plan
 import { startReminders } from './reminders.mjs';
 import { strengthProgression } from './lib/strength-progression.mjs';
 import {
-  awardWeeklyGoal, completedWorkouts, describeWorkout, exerciseTrend, getSettings, openDatabase,
+  awardWeeklyGoal, completedWorkouts, deleteCompletedWorkout, describeWorkout, exerciseTrend, getSettings, openDatabase,
   overview, pendingWorkout, saveSettings, summary, trainingBadges, transaction, workoutById,
 } from './lib/storage.mjs';
 
@@ -20,7 +20,7 @@ const headers = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
-  'Content-Security-Policy': "default-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'self'; img-src 'self'; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
 };
 function json(response, code, body, additional) {
   response.writeHead(code, { ...headers, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...additional });
@@ -77,6 +77,22 @@ async function api(db, request, path, typesafeKey, appState) {
     fail('Cross-site requests are blocked.', 403);
   }
   const data = await readBody(request);
+  if (path === '/api/delete-workout') {
+    if (!isInteger(data.id, 1, Number.MAX_SAFE_INTEGER) || data.confirm !== true) fail('Confirm which workout you want to delete.');
+    return transaction(db, () => {
+      const workout = workoutById(db, data.id);
+      if (!workout) return overview(db);
+      if (!workout.finished) fail('Only completed workouts can be deleted from history.', 409);
+      const now = Date.now();
+      deleteCompletedWorkout(db, workout, now);
+      const settings = getSettings(db);
+      const style = settings.rewardStyle;
+      if (style && style !== 'default' && !trainingBadges(db, now).some(badge => badge.earnedOn && badge.styles.includes(style))) {
+        saveSettings(db, { ...settings, rewardStyle: 'default' });
+      }
+      return overview(db, now);
+    });
+  }
   if (path === '/api/reset-data') {
     if (data.confirm !== true) fail('Confirm that you want to reset your training data.');
     const result = transaction(db, () => {
@@ -144,9 +160,10 @@ async function api(db, request, path, typesafeKey, appState) {
       if (appState.resetVersion !== resetVersion) fail('Training data was reset. Generate again.', 409);
       if (pendingWorkout(db)) return overview(db);
       const current = getSettings(db);
+      const latestHistory = completedWorkouts(db);
       if (current.gear.join() !== settings.gear.join() || current.excluded.join() !== settings.excluded.join() ||
           current.duration !== settings.duration || current.rest !== settings.rest ||
-          completedWorkouts(db)[0]?.id !== history[0]?.id) {
+          latestHistory.length !== history.length || latestHistory.some((workout, index) => workout.id !== history[index].id)) {
         fail('Training preferences or history changed. Generate again.', 409);
       }
       const { lastInsertRowid } = db.prepare('INSERT INTO workouts(kind, plan, source) VALUES(?, ?, ?)')
@@ -269,7 +286,7 @@ async function serve(db, request, response, credential, typesafeKey, appState) {
     }
     if (!['GET', 'HEAD'].includes(request.method)) fail('Method not allowed.', 405);
     const name = path === '/' ? 'index.html' : path.slice(1);
-    if (!/^(?:index\.html|app\.js|styles\.css|hero\.jpg|sportboss\.svg|[a-z-]+\.woff2|exercises\/[a-z0-9-]+\.jpg)$/.test(name)) fail('Page not found.', 404);
+    if (!/^(?:index\.html|app\.js|rest-alarm\.js|workout-voice\.js|styles\.css|hero\.jpg|sportboss\.svg|[a-z-]+\.woff2|exercises\/[a-z0-9-]+\.jpg)$/.test(name)) fail('Page not found.', 404);
     const file = join(root, name);
     const info = await stat(file).catch(() => null);
     if (!info?.isFile()) fail('Page not found.', 404);

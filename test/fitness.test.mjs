@@ -464,6 +464,56 @@ test('reset requires confirmation and clears saved training data', async t => {
   assert.equal(repeated, 200);
 });
 
+test('deleting a completed workout updates history, records and earned progress', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'sportboss-delete-workout-'));
+  const server = await startServer(directory);
+  const db = openDatabase(directory);
+  t.after(async () => {
+    db.close();
+    await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const exercise = 'flat-dumbbell-bench-press';
+  const plan = JSON.stringify([{ id: exercise, sets: 1, reps: 10 }]);
+  const insertWorkout = db.prepare("INSERT INTO workouts(kind, plan, source, started, finished) VALUES('upper', ?, 'rules', ?, ?)");
+  const log = (time, kg) => {
+    const finished = Date.parse(time);
+    const id = insertWorkout.run(plan, finished - 60_000, finished).lastInsertRowid;
+    db.prepare('INSERT INTO sets VALUES(?, 0, ?, ?, 10)').run(id, exercise, kg);
+    db.prepare("INSERT INTO workout_reviews VALUES(?, '{}')").run(id);
+    return id;
+  };
+  const first = log('2026-06-07T21:10:00Z', 10);
+  const removed = log('2026-06-10T12:00:00Z', 20);
+  const followingWeek = log('2026-06-14T21:10:00Z', 5);
+  const active = insertWorkout.run(plan, Date.now(), null).lastInsertRowid;
+  saveSettings(db, { ...defaults, goal: 2, rest: 90, rewardStyle: 'ember' });
+  assert.equal(awardWeeklyGoal(db, 2, Date.parse('2026-06-10T12:00:00Z')), true);
+
+  assert.equal((await server.request('/api/delete-workout', { id: removed }))[0], 400);
+  assert.equal((await server.request('/api/delete-workout', { id: active, confirm: true }))[0], 409);
+  assert.equal((await server.request('/api/workout/' + removed))[0], 200);
+
+  const payload = { id: removed, confirm: true };
+  const [status, result] = await server.request('/api/delete-workout', payload);
+  assert.equal(status, 200);
+  assert.deepEqual(result.progress.history.map(workout => workout.id), [followingWeek, first]);
+  assert.equal(result.pending.id, active);
+  assert.equal(result.progress.records.find(record => record.exercise === exercise).kg, 10);
+  assert.equal(result.progress.badges.find(badge => badge.id === 'showing-up').progress, 0);
+  assert.equal(result.settings.rewardStyle, 'default');
+  assert.equal(result.settings.rest, 90);
+  assert.equal((await server.request('/api/workout/' + removed))[0], 404);
+  assert.equal(db.prepare('SELECT 1 FROM sets WHERE workout=?').get(removed), undefined);
+  assert.equal(db.prepare('SELECT 1 FROM workout_reviews WHERE workout=?').get(removed), undefined);
+  const [, trend] = await server.request('/api/trend/' + exercise);
+  assert.ok(trend.every(point => point.kg !== 20));
+  const [repeat, repeated] = await server.request('/api/delete-workout', payload);
+  assert.equal(repeat, 200);
+  assert.deepEqual(repeated.progress.history, result.progress.history);
+});
+
 test('completing a workout returns the weekly goal celebration once', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'sportboss-streak-api-'));
   const server = await startServer(directory);
@@ -609,7 +659,7 @@ test('duration settings reach the workout preview and swaps keep the scheduled s
   assert.equal(afterSwap.pending.plan[0].reps, first.reps);
 });
 
-test('weight prefill remembers the latest set of the same exercise', async t => {
+test('set prefill remembers weight and reps for the same exercise even with an adjusted target', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'sportboss-weight-'));
   const db = openDatabase(directory);
   const exercise = 'flat-dumbbell-bench-press';
@@ -619,18 +669,19 @@ test('weight prefill remembers the latest set of the same exercise', async t => 
   const older = insertWorkout.run(plan, 1000, 2000).lastInsertRowid;
   insertSet.run(older, 0, exercise, 20, 12);
   const recent = insertWorkout.run(plan, 3000, 4000).lastInsertRowid;
-  insertSet.run(recent, 0, exercise, 0, 10);
+  insertSet.run(recent, 0, exercise, 0, 11);
   insertSet.run(recent, 1, exercise, 7.5, 9);
   insertSet.run(recent, 2, exercise, 10.5, 8);
-  const id = insertWorkout.run(plan, null, null).lastInsertRowid;
-  const adjusted = describeWorkout(db, { id, plan: [{ id: exercise, sets: 2, reps: 7 }] });
-  assert.deepEqual(adjusted.prefill, { kg: 10.5, reps: 7 });
+  const adjusted = JSON.stringify([{ id: exercise, sets: 2, reps: 7 }]);
+  const id = insertWorkout.run(adjusted, null, null).lastInsertRowid;
+  assert.deepEqual(describeWorkout(db, { id, plan: JSON.parse(plan) }).prefill, { kg: 10.5, reps: 11 });
   db.close();
   const server = await startServer(directory);
   t.after(async () => { await server.stop(); await rm(directory, { recursive: true, force: true }); });
   const [startStatus, started] = await server.request('/api/start', { id });
   assert.equal(startStatus, 200);
-  assert.deepEqual(started.pending.prefill, { kg: 10.5, reps: 10 });
+  assert.equal(started.pending.next.reps, 7);
+  assert.deepEqual(started.pending.prefill, { kg: 10.5, reps: 11 });
   const [setStatus, updated] = await server.request('/api/set', { id, ordinal: 0, kg: 11.5, reps: 10 });
   assert.equal(setStatus, 200);
   assert.deepEqual(updated.pending.prefill, { kg: 11.5, reps: 9 });

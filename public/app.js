@@ -1,3 +1,6 @@
+import { createRestAlarm } from './rest-alarm.js';
+import { parseWorkoutCommand } from './workout-voice.js';
+
 const icons = {
   home: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
   library: '<path d="M4 5h4v15H4zM11 5h4v15h-4zM18 5l3 14"/>',
@@ -18,9 +21,11 @@ const icons = {
   play: '<path d="m9 5 11 7-11 7z" fill="currentColor" stroke="none"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
+  mic: '<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/>',
   chevron: '<path d="m9 6 6 6-6 6"/>',
   swap: '<path d="M3 7h16m-4-4 4 4-4 4m6 6H5m4-4-4 4 4 4"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  trash: '<path d="M3 6h18M9 6V3h6v3M5 6l1 14h12l1-14M10 10v6m4-6v6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   minus: '<path d="M5 12h14"/>',
   trophy: '<path d="M8 3h8v7a4 4 0 0 1-8 0V3Zm0 2H4v2a4 4 0 0 0 4 4m8-6h4v2a4 4 0 0 1-4 4m-4 3v5m-4 2h8"/>',
@@ -73,13 +78,14 @@ let busy = false;
 let timer;
 let toastTimer;
 let workoutPopupTimer;
-let restAlarm;
-let restDeadline = null;
-let audioContext;
 let selectedKind;
 let filters = { search: '', equipment: '', region: '', routine: '', sort: '' };
 let activeValues = { kg: 0, reps: 10 };
 let activeKey;
+let voiceWorkout;
+let voiceCapture;
+let voiceRestart;
+let voiceStatus = '';
 let strengthData;
 let strengthRequest;
 let strengthError;
@@ -87,6 +93,13 @@ let strengthRange = 'all';
 let strengthIndex;
 let recap;
 const stepWidth = 21;
+const restAlarm = createRestAlarm(
+  () => notify('Rest complete. Ready for your next set.'),
+  playing => {
+    if (playing) cancelVoiceCapture();
+    else queueVoiceCapture();
+  },
+);
 
 function metaView() {
   const name = location.hash.slice(1);
@@ -128,51 +141,6 @@ function showBadgeCelebration(badges, weeklyGoalReached, streak) {
     '<span class="badge-seal" aria-hidden="true">' + icon(badgeIcons[badges[0].category], 38) + '</span><strong>' + title +
     '</strong><ul class="badge-celebration-names">' + badges.map(badge => '<li>' + safe(badge.name) + '</li>').join('') +
     '</ul>' + (weeklyGoalReached ? '<span>Weekly goal reached · ' + streakLength(streak) + ' in a row</span>' : '') + '</div>', 5200);
-}
-function enableWorkoutAudio() {
-  const Context = window.AudioContext || window.webkitAudioContext;
-  if (!Context) return;
-  try {
-    audioContext ||= new Context();
-    if (audioContext.state !== 'running') void audioContext.resume().catch(() => {});
-  } catch {
-    // The on-screen rest notification still works when audio is unavailable.
-  }
-}
-function playRestChime() {
-  if (audioContext?.state !== 'running') return;
-  for (const [index, frequency] of [880, 1175].entries()) {
-    const time = audioContext.currentTime + index * .24;
-    const oscillator = audioContext.createOscillator();
-    const envelope = audioContext.createGain();
-    oscillator.type = 'sine';
-    oscillator.frequency.value = frequency;
-    envelope.gain.setValueAtTime(.001, time);
-    envelope.gain.exponentialRampToValueAtTime(.18, time + .02);
-    envelope.gain.exponentialRampToValueAtTime(.001, time + .31);
-    oscillator.connect(envelope).connect(audioContext.destination);
-    oscillator.start(time);
-    oscillator.stop(time + .32);
-  }
-}
-function checkRestAlarm() {
-  if (restAlarm === undefined) return;
-  clearTimeout(restAlarm);
-  const remaining = restDeadline - Date.now();
-  if (remaining > 0) {
-    restAlarm = setTimeout(checkRestAlarm, remaining);
-    return;
-  }
-  restAlarm = undefined;
-  notify('Rest complete. Ready for your next set.');
-  playRestChime();
-}
-function scheduleRestAlarm(deadline) {
-  if (restDeadline === deadline) return;
-  clearTimeout(restAlarm);
-  restAlarm = undefined;
-  restDeadline = deadline;
-  if (deadline > Date.now()) restAlarm = setTimeout(checkRestAlarm, deadline - Date.now());
 }
 async function api(path, body) {
   const response = await fetch('/api/' + path, body ? {
@@ -278,7 +246,8 @@ function historyCard() {
     workoutTiming(row) + '<small>' + row.count + ' exercises</small></span><span class="history-duration">' + duration(row.duration) + '</span>' +
     icon('chevron', 17) + '</button>').join('');
   return '<section class="panel widget"><div class="widget-title"><span class="icon-box">' + icon('calendar') +
-    '</span><h2>Workout history</h2></div>' + (rows || '<div class="empty">Your completed workouts will appear here.</div>') + '</section>';
+    '</span><h2 id="workout-history-heading" tabindex="-1">Workout history</h2></div>' +
+    (rows || '<div class="empty">Your completed workouts will appear here.</div>') + '</section>';
 }
 function home(badgesOpen) {
   const pick = selectedKind || data.recommendation;
@@ -406,7 +375,7 @@ function training(workout) {
     activeValues.kg + '"><div class="ruler-track">' +
     Array.from({ length: 601 }, (_, i) => '<span class="tick ' + (i % 10 === 0 ? ' major' : i % 2 === 0 ? ' medium' : '') +
       '">' + (i % 10 === 0 ? '<small>' + i / 2 + '</small>' : '') + '</span>').join('') +
-    '</div></div><span class="ruler-marker"></span></div><p class="hint">Swipe to adjust in 0.5 kg steps</p></div>';
+    '</div></div><span class="ruler-marker"></span></div></div>';
   return trainingHeader(workout, exerciseIndex + 1) +
     '<section class="panel session-panel workout-active"><progress aria-label="Sets completed" value="' + workout.sets.length + '" max="' +
     workout.totalSets + '"></progress><div class="active-exercise">' + photo(item, 'active-photo') + '<div><div class="eyebrow">' +
@@ -418,28 +387,37 @@ function training(workout) {
     '"><strong id="rest-count" role="timer" aria-label="Rest time remaining">' + minutesSeconds(rest) +
     '</strong></div><div class="rest-copy"><h3 id="rest-title" aria-live="polite">' + restTitle(restEnding) + '</h3><p>Next up <span>' + safe(item.name) +
     '</span></p></div>' + button('Skip rest', 'skip-rest', null, 'secondary compact') + '</section>' +
-    button('Complete set', 'complete', 'check', 'primary complete', rest ? 'disabled' : '') +
+    '<div class="set-actions">' + button('Complete set', 'complete', 'check', 'primary complete', rest ? 'disabled' : '') +
+    button('Workout microphone', 'toggle-voice', 'mic', 'secondary icon-only workout-mic', 'aria-pressed="false" aria-describedby="voice-status"') +
+    '</div><p id="voice-status" class="voice-status hint" role="status"></p>' +
     '<div class="set-controls">' + weight + '<div class="rep-control"><span class="control-label">' + (item.timed ? 'Duration' : 'Repetitions') +
     '</span><div class="stepper">' + button('Decrease', 'rep-minus', 'minus', 'secondary icon-only') +
     '<strong id="rep-val">' + activeValues.reps + (item.timed ? 's' : '') + '</strong>' +
     button('Increase', 'rep-plus', 'plus', 'secondary icon-only') + '</div><p class="hint">Target ' +
     next.reps + (item.timed ? ' sec' : ' reps') + '</p></div></div></section>';
 }
+function setTrainingWeight(ruler, value) {
+  activeValues.kg = Math.max(0, Math.min(300, value));
+  document.querySelector('#weight-val').textContent = activeValues.kg.toFixed(1);
+  ruler.setAttribute('aria-valuenow', String(activeValues.kg));
+}
+function setTrainingReps(value, timed) {
+  activeValues.reps = Math.min(timed ? 600 : 100, Math.max(1, value));
+  document.querySelector('#rep-val').textContent = activeValues.reps + (timed ? 's' : '');
+}
 function wireTraining() {
+  updateVoiceStatus(voiceStatus);
   const ruler = document.querySelector('#ruler');
   if (ruler) {
-    const setWeight = value => {
-      activeValues.kg = Math.max(0, Math.min(300, value));
-      document.querySelector('#weight-val').textContent = activeValues.kg.toFixed(1);
-      ruler.setAttribute('aria-valuenow', String(activeValues.kg));
-    };
     ruler.scrollLeft = activeValues.kg * 2 * stepWidth;
-    ruler.addEventListener('scroll', () => setWeight(Math.round(ruler.scrollLeft / stepWidth) / 2), { passive: true });
+    ruler.addEventListener('scroll', () => {
+      if (ruler.isConnected) setTrainingWeight(ruler, Math.round(ruler.scrollLeft / stepWidth) / 2);
+    }, { passive: true });
     ruler.addEventListener('keydown', event => {
       const delta = { ArrowLeft: -.5, ArrowDown: -.5, ArrowRight: .5, ArrowUp: .5, PageDown: -5, PageUp: 5 }[event.key];
       if (delta === undefined && !['Home','End'].includes(event.key)) return;
       event.preventDefault();
-      setWeight(event.key === 'Home' ? 0 : event.key === 'End' ? 300 : activeValues.kg + delta);
+      setTrainingWeight(ruler, event.key === 'Home' ? 0 : event.key === 'End' ? 300 : activeValues.kg + delta);
       ruler.scrollLeft = activeValues.kg * 2 * stepWidth;
     });
     let drag;
@@ -475,11 +453,118 @@ function wireTraining() {
         clearInterval(timer);
         restBanner.hidden = true;
         document.querySelector('[data-action=complete]').disabled = false;
+        restAlarm.check();
         return;
       }
       const titleText = restTitle(ending);
       if (title.textContent !== titleText) title.textContent = titleText;
     }, 100);
+  }
+}
+function updateVoiceStatus(message) {
+  voiceStatus = message;
+  const control = app.querySelector('[data-action="toggle-voice"]');
+  if (!control) return;
+  control.setAttribute('aria-pressed', String(Boolean(voiceWorkout)));
+  const status = app.querySelector('#voice-status');
+  if (status.textContent !== message) status.textContent = message;
+}
+function cancelVoiceCapture() {
+  if (!voiceCapture || voiceCapture.cancelled) return;
+  const capture = voiceCapture;
+  capture.cancelled = true;
+  clearTimeout(capture.timeout);
+  // Some browsers can lose the end event when audio capture is interrupted.
+  capture.timeout = setTimeout(() => {
+    if (voiceCapture !== capture) return;
+    voiceCapture = undefined;
+    queueVoiceCapture();
+  }, 750);
+  try { capture.recognition.abort(); } catch { /* Treat an already closed capture as cancelled. */ }
+}
+function stopWorkoutVoice(message = '') {
+  voiceWorkout = undefined;
+  clearTimeout(voiceRestart);
+  cancelVoiceCapture();
+  updateVoiceStatus(message);
+}
+function queueVoiceCapture() {
+  if (!voiceWorkout || voiceCapture || busy || restAlarm.playing) return;
+  clearTimeout(voiceRestart);
+  voiceRestart = setTimeout(startVoiceCapture, 250);
+}
+function applyWorkoutCommand(transcript, workout) {
+  const command = parseWorkoutCommand(transcript);
+  if (!command) return notify('Try “complete set,” “eight reps,” or “20 kilos.”');
+  const exercise = exercises.get(workout.next.id);
+  const complete = app.querySelector('[data-action="complete"]');
+  if (command.complete && (complete.disabled || workout.rest_until > Date.now())) {
+    return notify('Finish or skip the rest timer first.');
+  }
+  const ruler = app.querySelector('#ruler');
+  if (command.kg !== undefined && (!ruler || !Number.isInteger(command.kg * 2) || command.kg > 300)) {
+    return notify(ruler ? 'Use half-kilo steps from 0 to 300 kg, like “30 and a half kilos.”' : 'This exercise has no weight setting.');
+  }
+  const reps = command.reps ?? command.seconds;
+  if (reps !== undefined && (!Number.isInteger(reps) || reps < 1 ||
+      (exercise.timed ? command.seconds === undefined || reps > 600 : command.reps === undefined || reps > 100))) {
+    return notify(exercise.timed ? 'Say a duration from 1 to 600 seconds.' : 'Say a rep count from 1 to 100.');
+  }
+  if (command.kg !== undefined) {
+    setTrainingWeight(ruler, command.kg);
+    ruler.scrollLeft = command.kg * 2 * stepWidth;
+  }
+  if (reps !== undefined) setTrainingReps(reps, exercise.timed);
+  if (command.complete) complete.click();
+  else notify('Set updated.');
+}
+function startVoiceCapture() {
+  const workout = data?.pending;
+  if (!voiceWorkout || voiceCapture || busy || restAlarm.playing || workout?.id !== voiceWorkout || document.hidden || dialog.open) return;
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  try {
+    const recognition = new Recognition();
+    const capture = { recognition, cancelled: false };
+    voiceCapture = capture;
+    const setKey = activeKey;
+    let startedAt;
+    let heard = false;
+    const hadListeningTime = () => startedAt !== undefined && performance.now() - startedAt >= 1500;
+    recognition.lang = 'en-US';
+    recognition.onstart = () => {
+      if (capture.cancelled) return;
+      startedAt = performance.now();
+      updateVoiceStatus('');
+    };
+    recognition.onresult = event => {
+      const result = event.results[event.resultIndex];
+      if (capture.cancelled || heard || !result?.isFinal) return;
+      heard = true;
+      if (!busy && !document.hidden && !dialog.open && setKey === activeKey && view === 'home') {
+        applyWorkoutCommand(result[0].transcript, data.pending);
+      }
+    };
+    recognition.onerror = event => {
+      if (capture.cancelled || (event.error === 'no-speech' && hadListeningTime())) return;
+      const denied = ['not-allowed', 'service-not-allowed'].includes(event.error);
+      stopWorkoutVoice(denied ? 'Allow microphone and speech recognition access, then tap the mic again.' :
+        'Voice recognition stopped. Tap the mic to try again.');
+    };
+    recognition.onend = () => {
+      if (voiceCapture !== capture) return;
+      clearTimeout(capture.timeout);
+      voiceCapture = undefined;
+      if (!capture.cancelled && !heard && !hadListeningTime()) {
+        stopWorkoutVoice('Voice recognition could not start. Tap the mic to try again.');
+      } else queueVoiceCapture();
+    };
+    recognition.start();
+    if (voiceCapture === capture && !capture.cancelled) {
+      capture.timeout = setTimeout(() => stopWorkoutVoice('Voice recognition timed out. Tap the mic to try again.'), 30000);
+    }
+  } catch {
+    voiceCapture = undefined;
+    stopWorkoutVoice('Voice recognition could not start. Tap the mic to try again.');
   }
 }
 function libraryGrid() {
@@ -779,6 +864,7 @@ function recapPanel(result) {
     }).join('');
 }
 function showDialog(name, content, className = '') {
+  if (voiceWorkout) stopWorkoutVoice();
   dialog.className = className;
   dialog.innerHTML = '<div class="dialog-head"><h2 id="dialog-title">' + name +
     '</h2><button type="button" class="button icon-only subtle" data-action="close" aria-label="Close">' + icon('close') +
@@ -787,9 +873,12 @@ function showDialog(name, content, className = '') {
 }
 function render() {
   clearInterval(timer);
+  if (view !== 'home' || recap || !data?.pending?.started || (voiceWorkout && voiceWorkout !== data.pending.id)) {
+    stopWorkoutVoice();
+  }
   nav();
   if (!data) return;
-  scheduleRestAlarm(data.pending?.rest_until ?? null);
+  restAlarm.schedule(data.pending?.rest_until ?? null);
   app.setAttribute('aria-busy', 'false');
   if (view === 'library') app.innerHTML = libraryPage();
   else if (view === 'progress') app.innerHTML = progressPage();
@@ -841,11 +930,25 @@ async function mutation(path, body) {
 }
 document.addEventListener('click', async event => {
   const control = event.target.closest('[data-action]');
-  if (event.isTrusted && (data?.pending?.started || control?.dataset.action === 'start')) enableWorkoutAudio();
+  if (event.isTrusted && (data?.pending?.started || control?.dataset.action === 'start') &&
+      !['skip-rest', 'discard'].includes(control?.dataset.action)) void restAlarm.unlock();
+  if (control?.dataset.action === 'toggle-voice' && voiceWorkout) {
+    stopWorkoutVoice();
+    return;
+  }
   if (!control || busy || control.disabled) return;
   const action = control.dataset.action;
   const workout = data?.pending;
   const id = workout?.id;
+  if (action === 'toggle-voice') {
+    if (!window.isSecureContext || !(window.SpeechRecognition || window.webkitSpeechRecognition)) {
+      return updateVoiceStatus('Voice commands need a supported browser on HTTPS. On iPhone, try Safari.');
+    }
+    voiceWorkout = id;
+    updateVoiceStatus('');
+    startVoiceCapture();
+    return;
+  }
   if (action === 'select') {
     selectedKind = control.dataset.kind;
     render();
@@ -875,9 +978,7 @@ document.addEventListener('click', async event => {
   }
   if (action === 'clear-recap') { recap = undefined; render(); return; }
   if (action === 'rep-plus' || action === 'rep-minus') {
-    const timed = exercises.get(workout.next.id).timed;
-    activeValues.reps = Math.min(timed ? 600 : 100, Math.max(1, activeValues.reps + (action === 'rep-plus' ? 1 : -1)));
-    document.querySelector('#rep-val').textContent = activeValues.reps + (timed ? 's' : '');
+    setTrainingReps(activeValues.reps + (action === 'rep-plus' ? 1 : -1), exercises.get(workout.next.id).timed);
     return;
   }
   if (action === 'discard-preview' || action === 'discard-active') {
@@ -893,8 +994,18 @@ document.addEventListener('click', async event => {
       button('Reset data', 'reset-data', null, 'danger') + '</div>');
     return;
   }
+  if (action === 'confirm-delete-workout') {
+    const saved = data.progress.history.find(item => item.id === Number(control.dataset.id));
+    showDialog('Delete workout?', (saved ? '<div class="summary-timing">' + workoutTiming(saved) + '</div>' : '') +
+      '<p>This permanently deletes the workout and its logged sets. Your progress and badges may change.</p>' +
+      '<p id="delete-workout-error" role="alert" hidden></p><div class="dialog-actions">' +
+      button('Cancel', 'close', null, 'secondary', 'autofocus') +
+      button('Delete workout', 'delete-workout', 'trash', 'danger', 'data-id="' + control.dataset.id + '"') + '</div>');
+    dialog.querySelector('[autofocus]').focus();
+    return;
+  }
   busy = true;
-  if (action === 'skip-rest' || action === 'discard') scheduleRestAlarm(null);
+  if (action === 'skip-rest' || action === 'discard') restAlarm.schedule(null);
   control.disabled = true;
   control.setAttribute('aria-busy','true');
   try {
@@ -908,6 +1019,15 @@ document.addEventListener('click', async event => {
       window.scrollTo(0, 0);
     }
     if (action === 'discard') { await mutation('discard', { id }); dialog.close(); }
+    if (action === 'delete-workout') {
+      dialog.querySelector('#delete-workout-error').hidden = true;
+      data = await api('delete-workout', { id: Number(control.dataset.id), confirm: true });
+      clearStrength();
+      dialog.close();
+      render();
+      app.querySelector('#workout-history-heading')?.focus({ preventScroll: true });
+      notify('Workout deleted.');
+    }
     if (action === 'reset-data') {
       dialog.querySelector('#reset-data-error').hidden = true;
       data = await api('reset-data', { confirm: true });
@@ -926,6 +1046,10 @@ document.addEventListener('click', async event => {
       notify('Home style updated.');
     }
     if (action === 'complete') {
+      if (voiceWorkout) {
+        cancelVoiceCapture();
+        updateVoiceStatus('Mic on. Saving set…');
+      }
       await mutation('set', { id, ordinal: workout.sets.length, ...activeValues });
       if (!data.weeklyGoalReached && !data.newBadges?.length && workout.next.set === workout.next.sets) {
         showExerciseComplete(workout.next.id);
@@ -960,28 +1084,35 @@ document.addEventListener('click', async event => {
     }
     if (action === 'history') {
       const result = await api('workout/' + control.dataset.id);
-      showDialog(labels[result.kind] + ' workout', recapPanel(result));
+      showDialog(labels[result.kind] + ' workout', recapPanel(result) + '<footer class="dialog-actions">' +
+        button('Delete workout', 'confirm-delete-workout', 'trash', 'danger', 'data-id="' + result.id + '"') + '</footer>');
     }
   } catch (error) {
-    if (action === 'reset-data' && dialog.open) {
-      const message = dialog.querySelector('#reset-data-error');
+    const message = dialog.open && ['reset-data', 'delete-workout'].includes(action) && dialog.querySelector('#' + action + '-error');
+    if (message) {
       message.hidden = false;
       message.textContent = error.message;
     } else notify(error.message);
     if (action === 'generate') control.querySelector('span').textContent = 'Generate workout';
-    if (error.status === 409 && action !== 'generate') {
-      try { data = await api('overview'); dialog.close(); render(); } catch { /* Keep the latest available view. */ }
+    if ((error.status === 409 && action !== 'generate') || (error.status === 404 && action === 'history')) {
+      try { data = await api('overview'); clearStrength(); dialog.close(); render(); } catch { /* Keep the latest available view. */ }
     }
   } finally {
     busy = false;
-    scheduleRestAlarm(data?.pending?.rest_until ?? null);
+    queueVoiceCapture();
+    restAlarm.schedule(data?.pending?.rest_until ?? null);
     control.disabled = false;
     control.removeAttribute('aria-busy');
   }
 });
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) checkRestAlarm();
+  if (document.hidden) stopWorkoutVoice();
+  else restAlarm.recover();
 });
+window.addEventListener('pageshow', event => {
+  if (event.persisted && !document.hidden) restAlarm.recover();
+});
+window.addEventListener('pagehide', () => stopWorkoutVoice());
 app.addEventListener('click', selectStrengthDate);
 app.addEventListener('pointermove', event => {
   if (event.pointerType === 'mouse') selectStrengthDate(event);

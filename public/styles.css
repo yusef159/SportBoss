@@ -186,8 +186,20 @@ progress::-moz-progress-bar { background: var(--brand); border-radius: 10px; }
 .training-step dd { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .training-step strong { font-size: .96rem; }
 .workout-active > progress { margin: 1px 0 18px; }
-.workout-active > .rest-banner, .workout-active > .complete { margin-top: 14px; }
-.workout-active > .complete { width: 100%; }
+.workout-active > .rest-banner, .set-actions { margin-top: 14px; }
+.set-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.button.workout-mic { width: 55px; height: 55px; }
+.button.workout-mic[aria-pressed="true"] { color: #ffb47d; border-color: #925b3c; background: #39271e; }
+.button.workout-mic[aria-pressed="true"] svg { filter: drop-shadow(0 0 5px currentColor) drop-shadow(0 0 9px currentColor); }
+@media (prefers-reduced-motion: no-preference) {
+  .button.workout-mic[aria-pressed="true"] svg { animation: workout-mic-glow 1.5s ease-in-out infinite alternate; }
+}
+@keyframes workout-mic-glow {
+  from { filter: drop-shadow(0 0 2px currentColor) drop-shadow(0 0 3px currentColor); }
+  to { filter: drop-shadow(0 0 6px currentColor) drop-shadow(0 0 12px currentColor); }
+}
+.voice-status { color: var(--muted); margin: 6px 0 0; }
+.voice-status:empty { margin: 0; }
 .active-exercise { display: flex; flex-direction: column; gap: 15px; }
 .active-photo { width: 100%; height: clamp(140px, 32vw, 245px); border-radius: 12px; }
 .active-exercise h2 { font-size: clamp(1.5rem, 4vw, 2.05rem); margin-top: 4px; }
