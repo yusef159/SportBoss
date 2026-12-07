@@ -87,6 +87,7 @@ let activeKey;
 let voiceWorkout;
 let voiceCapture;
 let voiceRestart;
+let voiceFeedback;
 let voiceStatus = '';
 let strengthData;
 let strengthRequest;
@@ -99,7 +100,7 @@ const restAlarm = createRestAlarm(
   () => notify('Rest complete. Ready for your next set.'),
   playing => {
     if (playing) cancelVoiceCapture();
-    else queueVoiceCapture();
+    else resumeWorkoutVoice();
   },
 );
 
@@ -534,7 +535,7 @@ function cancelVoiceCapture() {
   capture.timeout = setTimeout(() => {
     if (voiceCapture !== capture) return;
     voiceCapture = undefined;
-    queueVoiceCapture();
+    resumeWorkoutVoice();
   }, 750);
   try { capture.recognition.abort(); } catch { /* Treat an already closed capture as cancelled. */ }
 }
@@ -542,13 +543,56 @@ function stopWorkoutVoice(message = '') {
   voiceWorkout = undefined;
   clearTimeout(voiceRestart);
   cancelVoiceCapture();
+  stopVoiceFeedback();
   updateVoiceStatus(message);
 }
-function queueVoiceCapture() {
-  if (!voiceWorkout || voiceCapture || busy || restAlarm.playing) return;
+function resumeWorkoutVoice() {
+  if (voiceCapture || busy || restAlarm.playing || document.hidden) return;
+  if (voiceFeedback) {
+    if (!voiceFeedback.utterance) playVoiceFeedback(voiceFeedback);
+    return;
+  }
+  if (!voiceWorkout) return;
   clearTimeout(voiceRestart);
   voiceRestart = setTimeout(startVoiceCapture, 250);
 }
+function confirmWorkoutCommand(message) {
+  notify(message);
+  if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
+  voiceFeedback = { message };
+  cancelVoiceCapture();
+  resumeWorkoutVoice();
+}
+function playVoiceFeedback(feedback) {
+  function finish() {
+    if (voiceFeedback !== feedback) return;
+    clearTimeout(feedback.timeout);
+    voiceFeedback = undefined;
+    resumeWorkoutVoice();
+  }
+  try {
+    const utterance = new window.SpeechSynthesisUtterance(feedback.message);
+    utterance.lang = 'en-US';
+    utterance.onend = utterance.onerror = finish;
+    feedback.utterance = utterance;
+    // A speech engine can stall without emitting an end or error event.
+    feedback.timeout = setTimeout(() => {
+      stopVoiceFeedback();
+      resumeWorkoutVoice();
+    }, 10000);
+    window.speechSynthesis.speak(utterance);
+  } catch {
+    finish();
+  }
+}
+function stopVoiceFeedback() {
+  const feedback = voiceFeedback;
+  voiceFeedback = undefined;
+  if (!feedback?.utterance) return;
+  clearTimeout(feedback.timeout);
+  window.speechSynthesis.cancel();
+}
+const spokenQuantity = (value, unit) => value + ' ' + unit + (value === 1 ? '' : 's');
 function applyWorkoutCommand(transcript, workout) {
   const command = parseWorkoutCommand(transcript);
   if (!command) return notify('Try “complete set,” “eight reps,” or “20 kilos.”');
@@ -571,12 +615,20 @@ function applyWorkoutCommand(transcript, workout) {
     ruler.scrollLeft = command.kg * 2 * stepWidth;
   }
   if (reps !== undefined) setTrainingReps(reps, exercise.timed);
-  if (command.complete) complete.click();
-  else notify('Set updated.');
+  if (command.complete) {
+    void runWorkoutAction(complete, workout, true);
+    return;
+  }
+  const updates = [];
+  if (command.kg !== undefined) updates.push('Weight set to ' + spokenQuantity(activeValues.kg, 'kilogram') + '.');
+  if (command.reps !== undefined) updates.push('Reps set to ' + activeValues.reps + '.');
+  if (command.seconds !== undefined) updates.push('Duration set to ' + spokenQuantity(activeValues.reps, 'second') + '.');
+  confirmWorkoutCommand(updates.join(' '));
 }
 function startVoiceCapture() {
   const workout = data?.pending;
-  if (!voiceWorkout || voiceCapture || busy || restAlarm.playing || workout?.id !== voiceWorkout || document.hidden || dialog.open) return;
+  if (!voiceWorkout || voiceCapture || voiceFeedback || busy || restAlarm.playing ||
+      workout?.id !== voiceWorkout || document.hidden || dialog.open) return;
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   try {
     const recognition = new Recognition();
@@ -612,7 +664,7 @@ function startVoiceCapture() {
       voiceCapture = undefined;
       if (!capture.cancelled && !heard && !hadListeningTime()) {
         stopWorkoutVoice('Voice recognition could not start. Tap the mic to try again.');
-      } else queueVoiceCapture();
+      } else resumeWorkoutVoice();
     };
     recognition.start();
     if (voiceCapture === capture && !capture.cancelled) {
@@ -920,7 +972,7 @@ function recapPanel(result) {
     }).join('');
 }
 function showDialog(name, content, className = '') {
-  if (voiceWorkout) stopWorkoutVoice();
+  if (voiceWorkout || voiceFeedback) stopWorkoutVoice();
   dialog.className = className;
   dialog.innerHTML = '<div class="dialog-head"><h2 id="dialog-title">' + name +
     '</h2><button type="button" class="button icon-only subtle" data-action="close" aria-label="Close">' + icon('close') +
@@ -980,7 +1032,10 @@ function clearStrength() {
   strengthData = strengthRequest = strengthError = strengthIndex = undefined;
 }
 async function mutation(path, body) {
-  data = await api(path, body);
+  applyMutation(await api(path, body));
+}
+function applyMutation(result) {
+  data = result;
   if (data.summary) {
     recap = { ...data.summary, newBadges: data.newBadges };
     selectedKind = undefined;
@@ -1008,6 +1063,12 @@ document.addEventListener('click', async event => {
     }
     voiceWorkout = id;
     updateVoiceStatus('');
+    try {
+      // Authorize later speech playback during the microphone tap on iOS.
+      const primer = new window.SpeechSynthesisUtterance('');
+      primer.volume = 0;
+      window.speechSynthesis.speak(primer);
+    } catch { /* Voice commands can still run without speech playback. */ }
     startVoiceCapture();
     return;
   }
@@ -1084,6 +1145,11 @@ document.addEventListener('click', async event => {
     dialog.querySelector('[autofocus]').focus();
     return;
   }
+  await runWorkoutAction(control, workout);
+});
+async function runWorkoutAction(control, workout, fromVoice = false) {
+  const action = control.dataset.action;
+  const id = workout?.id;
   busy = true;
   if (action === 'skip-rest' || action === 'discard') restAlarm.schedule(null);
   control.disabled = true;
@@ -1133,7 +1199,16 @@ document.addEventListener('click', async event => {
         cancelVoiceCapture();
         updateVoiceStatus('Mic on. Saving set…');
       }
-      await mutation('set', { id, ordinal: workout.sets.length, ...activeValues });
+      const set = { id, ordinal: workout.sets.length, ...activeValues };
+      const result = await api('set', set);
+      const confirm = fromVoice && voiceWorkout === id && !document.hidden;
+      applyMutation(result);
+      if (confirm) {
+        const { timed } = exercises.get(workout.next.id);
+        const amount = spokenQuantity(set.reps, timed ? 'second' : 'rep');
+        const weight = set.kg ? ' at ' + spokenQuantity(set.kg, 'kilogram') : '';
+        confirmWorkoutCommand('Set saved. ' + amount + weight + '.' + (recap ? ' Workout complete.' : ''));
+      }
       if (!data.weeklyGoalReached && !data.newBadges?.length && workout.next.set === workout.next.sets) {
         showExerciseComplete(workout.next.id);
       }
@@ -1186,12 +1261,12 @@ document.addEventListener('click', async event => {
     }
   } finally {
     busy = false;
-    queueVoiceCapture();
+    resumeWorkoutVoice();
     restAlarm.schedule(data?.pending?.rest_until ?? null);
     control.disabled = false;
     control.removeAttribute('aria-busy');
   }
-});
+}
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) stopWorkoutVoice();
   else restAlarm.recover();
