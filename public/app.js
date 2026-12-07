@@ -79,6 +79,8 @@ let timer;
 let toastTimer;
 let workoutPopupTimer;
 let selectedKind;
+let consistencyRange = 'weekly';
+let selectedMonth;
 let filters = { search: '', equipment: '', region: '', routine: '', sort: '' };
 let activeValues = { kg: 0, reps: 10 };
 let activeKey;
@@ -175,11 +177,10 @@ function photo(exercise, cls = '', expandable = true) {
   return '<button type="button" class="photo photo-button ' + cls + '" data-action="view-photo" data-id="' + safe(exercise.id) +
     '" aria-label="Enlarge image for ' + safe(exercise.name) + '">' + image + '</button>';
 }
-function weeklyCard() {
+function weeklyConsistency() {
   const { week, today, weeklyGoal } = data.progress;
   const count = week.reduce((sum, item) => sum + item.count, 0);
-  return '<section class="panel widget"><div class="widget-title"><span class="icon-box">' + icon('calendar') +
-    '</span><h2>Weekly consistency</h2></div><div class="week-count"><strong>' + count +
+  return '<div class="week-count"><strong>' + count +
     '</strong><span> / ' + weeklyGoal.target + ' workouts</span>' +
     (weeklyGoal.reached ? '<span class="week-goal-reached">' + icon('check', 14) + 'Goal reached</span>' : '') +
     '</div><div class="week-grid">' +
@@ -187,7 +188,58 @@ function weeklyCard() {
       '" title="' + dateLong(day.day) + ' · ' + day.count + ' workouts"><span>' + dateText(day.day, { weekday: 'short' }) +
       '</span><b>' + (day.count ? icon('check', 15) : Number(day.day.slice(-2))) + '</b></div>').join('') +
     '</div><div class="week-streak">' + icon('flame', 21) + '<span>Current streak</span><strong>' +
-    streakLength(weeklyGoal.streak) + '</strong></div></section>';
+    streakLength(weeklyGoal.streak) + '</strong></div>';
+}
+function monthCalendar() {
+  const { today, history } = data.progress;
+  const currentMonth = today.slice(0, 7);
+  const firstMonth = history.at(-1)?.day.slice(0, 7) ?? currentMonth;
+  const month = selectedMonth ?? currentMonth;
+  const [year, monthNumber] = month.split('-').map(Number);
+  const monthStart = new Date(Date.UTC(year, monthNumber - 1, 1));
+  const nextMonth = new Date(Date.UTC(year, monthNumber, 1));
+  const previousMonth = new Date(Date.UTC(year, monthNumber - 2, 1));
+  const monthKey = date => date.toISOString().slice(0, 7);
+  const dayCount = new Date(nextMonth - 86400000).getUTCDate();
+  const firstColumn = monthStart.getUTCDay();
+  const workoutsByDay = Map.groupBy(history.filter(workout => workout.day.slice(0, 7) === month), workout => workout.day);
+  const monthButton = (label, date, disabled, direction) => '<button type="button" class="month-arrow ' + direction +
+    '" aria-label="' + label + '" data-action="change-month" data-month="' + monthKey(date) +
+    '"' + (disabled ? ' disabled' : '') + '>' + icon('chevron', 17) + '</button>';
+  const headings = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const cells = Array.from({ length: dayCount }, (_, index) => {
+    const day = month + '-' + String(index + 1).padStart(2, '0');
+    const workouts = workoutsByDay.get(day) ?? [];
+    const kinds = [...new Set(workouts.map(workout => labels[workout.kind]))];
+    const summary = workouts.length ? workouts.length + (workouts.length === 1 ? ' workout' : ' workouts') +
+      ' · ' + kinds.join(', ') : 'No workouts';
+    const date = dateLong(day);
+    return '<div class="month-cell" data-column="' + (firstColumn + index) % 7 +
+      '"><button type="button" class="month-day' + (workouts.length ? ' done' : '') +
+      '" data-action="workout-day" data-day="' + day + '" aria-haspopup="dialog" aria-label="' + safe(date + ', ' + summary) +
+      '"' + (day === today ? ' aria-current="date"' : '') + '>' + (index + 1) + '</button>' +
+      '<span class="month-tooltip" aria-hidden="true"><strong>' + safe(date) + '</strong>' + safe(summary) + '</span></div>';
+  }).join('');
+  return '<div class="month-toolbar">' + monthButton('Previous month', previousMonth, month <= firstMonth, 'previous') +
+    '<strong id="calendar-month" tabindex="-1" aria-live="polite">' + dateText(month + '-01', { month: 'long', year: 'numeric' }) +
+    '</strong>' + monthButton('Next month', nextMonth, month >= currentMonth, 'next') + '</div>' +
+    '<div class="month-grid" role="group" aria-labelledby="calendar-month">' +
+    headings.map(day => '<span class="month-weekday" aria-hidden="true">' + day + '</span>').join('') +
+    '<span class="month-offset" aria-hidden="true" style="--month-offset:' + firstColumn + '"' +
+    (firstColumn ? '' : ' hidden') + '></span>' + cells + '</div>' +
+    '<div class="month-legend"><span></span>Completed workout</div>';
+}
+function consistencyContent() {
+  return consistencyRange === 'weekly' ? weeklyConsistency() : monthCalendar();
+}
+function consistencyCard() {
+  const ranges = { weekly: 'Weekly', monthly: 'Monthly' };
+  return '<section class="panel widget" aria-labelledby="consistency-title"><div class="widget-title"><span class="icon-box">' +
+    icon('calendar') + '</span><h2 id="consistency-title">Consistency</h2></div>' +
+    '<div class="consistency-switch" role="group" aria-label="Consistency time range">' +
+    Object.entries(ranges).map(([range, label]) => '<button type="button" data-action="consistency-range" data-range="' +
+      range + '" aria-controls="consistency-content" aria-pressed="' + (consistencyRange === range) + '">' + label + '</button>').join('') +
+    '</div><div id="consistency-content">' + consistencyContent() + '</div></section>';
 }
 function badgeRequirement({ category, target }) {
   if (category === 'streak') return 'Meet your goal ' + target + ' weeks in a row';
@@ -240,11 +292,15 @@ function rotationCard() {
     '</span><h2>Exercise rotation</h2></div>' + bars + '<a class="text-link" href="#library">Browse exercises ' +
     icon('chevron', 16) + '</a></section>';
 }
-function historyCard() {
-  const rows = data.progress.history.map(row => '<button type="button" class="history-row" data-action="history" data-id="' + row.id +
-    '"><span class="icon-box">' + icon(row.kind) + '</span><span class="history-details"><strong>' + labels[row.kind] + '</strong>' +
+function historyRow(row, day) {
+  return '<button type="button" class="history-row" data-action="history" data-id="' + row.id + '"' +
+    (day ? ' data-day="' + day + '"' : '') + '><span class="icon-box">' + icon(row.kind) +
+    '</span><span class="history-details"><strong>' + labels[row.kind] + '</strong>' +
     workoutTiming(row) + '<small>' + row.count + ' exercises</small></span><span class="history-duration">' + duration(row.duration) + '</span>' +
-    icon('chevron', 17) + '</button>').join('');
+    icon('chevron', 17) + '</button>';
+}
+function historyCard() {
+  const rows = data.progress.history.map(row => historyRow(row)).join('');
   return '<section class="panel widget"><div class="widget-title"><span class="icon-box">' + icon('calendar') +
     '</span><h2 id="workout-history-heading" tabindex="-1">Workout history</h2></div>' +
     (rows || '<div class="empty">Your completed workouts will appear here.</div>') + '</section>';
@@ -267,7 +323,7 @@ function home(badgesOpen) {
     '</span></div><div class="workout-types" role="group" aria-label="Workout type">' + types + '</div>' +
     button('Generate workout', 'generate', 'play') + '<p class="ai-status">' +
     (data.aiConfigured ? 'TypeSafe AI reviews the plan and exercise order' : 'Rule-based planning · TypeSafe AI is off') + '</p></div></section>' +
-    '<aside class="dashboard-side">' + weeklyCard() + badgesCard(badgesOpen) + rotationCard() + '</aside>' +
+    '<aside class="dashboard-side">' + consistencyCard() + badgesCard(badgesOpen) + rotationCard() + '</aside>' +
     historyCard() + '</div></div>';
 }
 function sourceText(workout) {
@@ -871,6 +927,12 @@ function showDialog(name, content, className = '') {
     '</button></div><div class="dialog-body">' + content + '</div>';
   if (!dialog.open) dialog.showModal();
 }
+function showWorkoutDay(day) {
+  const rows = data.progress.history.filter(workout => workout.day === day).map(workout => historyRow(workout, day)).join('');
+  showDialog(dateText(day, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }),
+    rows || '<p>No workouts were completed on this day.</p>');
+  dialog.querySelector('[data-action="close"]').focus();
+}
 function render() {
   clearInterval(timer);
   if (view !== 'home' || recap || !data?.pending?.started || (voiceWorkout && voiceWorkout !== data.pending.id)) {
@@ -956,6 +1018,23 @@ document.addEventListener('click', async event => {
     return;
   }
   if (action === 'close') { dialog.close(); return; }
+  if (action === 'consistency-range') {
+    if (consistencyRange === control.dataset.range) return;
+    consistencyRange = control.dataset.range;
+    control.parentElement.querySelector('[aria-pressed="true"]').setAttribute('aria-pressed', 'false');
+    control.setAttribute('aria-pressed', 'true');
+    app.querySelector('#consistency-content').innerHTML = consistencyContent();
+    return;
+  }
+  if (action === 'change-month') {
+    selectedMonth = control.dataset.month;
+    const calendar = app.querySelector('#consistency-content');
+    const direction = control.classList.contains('previous') ? 'previous' : 'next';
+    calendar.innerHTML = monthCalendar();
+    (calendar.querySelector('.' + direction + ':enabled') || calendar.querySelector('#calendar-month')).focus({ preventScroll: true });
+    return;
+  }
+  if (action === 'workout-day') { showWorkoutDay(control.dataset.day); return; }
   if (action === 'strength-range') {
     if (strengthRange === control.dataset.range) return;
     strengthRange = control.dataset.range;
@@ -1000,7 +1079,8 @@ document.addEventListener('click', async event => {
       '<p>This permanently deletes the workout and its logged sets. Your progress and badges may change.</p>' +
       '<p id="delete-workout-error" role="alert" hidden></p><div class="dialog-actions">' +
       button('Cancel', 'close', null, 'secondary', 'autofocus') +
-      button('Delete workout', 'delete-workout', 'trash', 'danger', 'data-id="' + control.dataset.id + '"') + '</div>');
+      button('Delete workout', 'delete-workout', 'trash', 'danger', 'data-id="' + control.dataset.id + '"' +
+        (control.dataset.day ? ' data-day="' + control.dataset.day + '"' : '')) + '</div>');
     dialog.querySelector('[autofocus]').focus();
     return;
   }
@@ -1025,7 +1105,9 @@ document.addEventListener('click', async event => {
       clearStrength();
       dialog.close();
       render();
-      app.querySelector('#workout-history-heading')?.focus({ preventScroll: true });
+      const focusTarget = control.dataset.day ? '[data-action="workout-day"][data-day="' + control.dataset.day + '"]' :
+        '#workout-history-heading';
+      app.querySelector(focusTarget)?.focus({ preventScroll: true });
       notify('Workout deleted.');
     }
     if (action === 'reset-data') {
@@ -1033,6 +1115,7 @@ document.addEventListener('click', async event => {
       data = await api('reset-data', { confirm: true });
       recap = undefined;
       selectedKind = undefined;
+      selectedMonth = undefined;
       clearStrength();
       dialog.close();
       render();
@@ -1084,8 +1167,12 @@ document.addEventListener('click', async event => {
     }
     if (action === 'history') {
       const result = await api('workout/' + control.dataset.id);
+      const day = control.dataset.day;
       showDialog(labels[result.kind] + ' workout', recapPanel(result) + '<footer class="dialog-actions">' +
-        button('Delete workout', 'confirm-delete-workout', 'trash', 'danger', 'data-id="' + result.id + '"') + '</footer>');
+        (day ? button('Back to day', 'workout-day', null, 'secondary', 'data-day="' + day + '"') : '') +
+        button('Delete workout', 'confirm-delete-workout', 'trash', 'danger', 'data-id="' + result.id + '"' +
+          (day ? ' data-day="' + day + '"' : '')) + '</footer>');
+      if (day) dialog.querySelector('[data-action="close"]').focus();
     }
   } catch (error) {
     const message = dialog.open && ['reset-data', 'delete-workout'].includes(action) && dialog.querySelector('#' + action + '-error');

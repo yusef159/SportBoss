@@ -214,23 +214,52 @@ test('weekly goals extend a streak in Jerusalem and a missed week breaks it', as
     return finished;
   };
   saveSettings(db, { ...defaults, goal: 2 });
-  assert.equal(awardWeeklyGoal(db, 2, complete('2026-06-07T20:30:00Z')), false);
-  assert.equal(awardWeeklyGoal(db, 2, complete('2026-06-07T20:59:00Z')), true);
-  const monday = Date.parse('2026-06-07T21:00:00Z');
+  assert.equal(awardWeeklyGoal(db, 2, complete('2026-06-06T20:30:00Z')), false);
+  assert.equal(awardWeeklyGoal(db, 2, complete('2026-06-06T20:59:00Z')), true);
+  const sunday = Date.parse('2026-06-06T21:00:00Z');
   const status = now => overview(db, now).progress.weeklyGoal;
-  assert.deepEqual(status(monday), { target: 2, reached: false, streak: 1 });
-  assert.equal(awardWeeklyGoal(db, 2, complete('2026-06-07T21:01:00Z')), false);
+  assert.deepEqual(status(sunday), { target: 2, reached: false, streak: 1 });
+  assert.equal(awardWeeklyGoal(db, 2, complete('2026-06-06T21:01:00Z')), false);
   const reached = complete('2026-06-09T10:00:00Z');
   assert.equal(awardWeeklyGoal(db, 2, reached), true);
+  const { week, history } = overview(db, reached).progress;
+  assert.deepEqual(week, Array.from({ length: 7 }, (_, index) => ({
+    day: '2026-06-' + String(index + 7).padStart(2, '0'), count: index === 0 || index === 2 ? 1 : 0,
+  })));
+  assert.equal(history[1].day, '2026-06-07');
   assert.equal(awardWeeklyGoal(db, 2, reached), false);
   saveSettings(db, { ...defaults, goal: 4 });
   assert.deepEqual(status(reached), { target: 2, reached: true, streak: 2 });
-  assert.deepEqual(status(monday + 7 * 86400000), { target: 4, reached: false, streak: 2 });
-  assert.deepEqual(status(monday + 14 * 86400000), { target: 4, reached: false, streak: 0 });
-  const badges = overview(db, monday + 14 * 86400000).progress.badges;
-  assert.equal(badges.find(badge => badge.id === 'on-a-roll').earnedOn, '2026-06-08');
+  assert.deepEqual(status(sunday + 7 * 86400000), { target: 4, reached: false, streak: 2 });
+  assert.deepEqual(status(sunday + 14 * 86400000), { target: 4, reached: false, streak: 0 });
+  const badges = overview(db, sunday + 14 * 86400000).progress.badges;
+  assert.equal(badges.find(badge => badge.id === 'on-a-roll').earnedOn, '2026-06-07');
   assert.equal(badges.find(badge => badge.id === 'four-week-streak').progress, 0);
   assert.equal(badges.find(badge => badge.id === 'showing-up').progress, 2);
+});
+
+test('Monday-start achievements are recalculated once using Sunday weeks and saved targets', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'sportboss-sunday-upgrade-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const old = openDatabase(directory);
+  saveSettings(old, { ...defaults, goal: 4 });
+  old.exec("PRAGMA user_version=0; INSERT INTO weekly_goal_achievements VALUES ('2024-06-03', 2), ('2024-06-10', 2)");
+  const insert = old.prepare("INSERT INTO workouts(kind,plan,source,started,finished) VALUES('lower','[]','rules',?,?)");
+  for (const date of ['2024-06-03', '2024-06-09', '2024-06-10', '2024-06-11']) {
+    const finished = Date.parse(date + 'T12:00:00Z');
+    insert.run(finished - 60000, finished);
+  }
+  old.close();
+  const now = Date.parse('2024-06-11T13:00:00Z');
+  const upgraded = openDatabase(directory);
+  assert.deepEqual(overview(upgraded, now).progress.weeklyGoal, { target: 2, reached: true, streak: 1 });
+  saveSettings(upgraded, { ...defaults, goal: 1 });
+  upgraded.close();
+  const reopened = openDatabase(directory);
+  try {
+    assert.deepEqual(overview(reopened, now).progress.weeklyGoal, { target: 2, reached: true, streak: 1 });
+    assert.deepEqual(reopened.prepare('SELECT week FROM weekly_goal_achievements').all().map(row => row.week), ['2024-06-09']);
+  } finally { reopened.close(); }
 });
 
 test('existing workout history seeds weekly achievements once using the saved goal', async t => {

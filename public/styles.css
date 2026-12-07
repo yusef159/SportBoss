@@ -91,6 +91,10 @@ small, .hint { color: var(--muted); }
 .widget-title { display: flex; align-items: center; gap: 10px; margin-bottom: 17px; }
 .widget-title h2 { font-size: 1.02rem; }
 .widget-title .icon-box { color: var(--brand); background: var(--brand-surface); width: 36px; height: 36px; }
+.consistency-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px; margin-bottom: 16px; border: 1px solid var(--edge); border-radius: 10px; background: var(--bg); }
+.consistency-switch button { min-height: 36px; padding: 6px 8px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--muted); font-size: .79rem; font-weight: 650; }
+.consistency-switch button:hover { color: var(--text); }
+.consistency-switch button[aria-pressed="true"] { border-color: var(--brand-border); background: var(--brand-surface); color: var(--brand); }
 .week-count { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px; line-height: 1; margin: 0 0 17px; }
 .week-count strong { font-size: 2.18rem; letter-spacing: -.07em; }
 .week-count span { color: var(--muted); font-size: .87rem; }
@@ -105,6 +109,29 @@ small, .hint { color: var(--muted); }
 .week-streak svg { color: #ffc46b; }
 .week-streak span { color: var(--muted); }
 .week-streak strong { margin-left: auto; color: #ffc46b; font-variant-numeric: tabular-nums; }
+.month-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; font-size: .91rem; }
+.month-arrow { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid var(--edge); border-radius: 8px; background: var(--raised); }
+.month-arrow.previous svg { transform: rotate(180deg); }
+.month-arrow:disabled { opacity: .4; }
+.month-arrow:enabled:hover { border-color: var(--brand-border); color: var(--brand); }
+.month-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.month-weekday { text-align: center; color: var(--muted); font-size: .69rem; padding-bottom: 4px; }
+.month-offset { grid-column: span var(--month-offset); }
+.month-cell { position: relative; }
+.month-day { display: grid; place-items: center; width: 100%; aspect-ratio: 1; padding: 0; border: 1px solid var(--edge); border-radius: 7px; background: var(--raised); color: var(--muted); font-size: .76rem; font-weight: 650; }
+.month-day.done { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
+.month-day:hover, .month-day[aria-current="date"] { border-color: var(--brand); }
+.month-day[aria-current="date"] { text-decoration: underline; text-underline-offset: 3px; }
+.month-tooltip { display: none; position: absolute; z-index: 2; bottom: 100%; left: 0; width: max-content; max-width: 160px; padding: 6px 9px; border: 1px solid var(--brand-border); border-radius: 8px; background: var(--panel); color: var(--muted); font-size: .75rem; line-height: 1.4; box-shadow: 0 4px 12px #0006; }
+.month-tooltip strong { display: block; color: var(--text); }
+.month-cell[data-column="3"] .month-tooltip { left: 50%; transform: translateX(-50%); }
+.month-cell:is([data-column="4"], [data-column="5"], [data-column="6"]) .month-tooltip { left: auto; right: 0; }
+.month-day:focus-visible + .month-tooltip { display: block; }
+@media (hover: hover) {
+  .month-cell:hover .month-tooltip { display: block; }
+}
+.month-legend { display: flex; align-items: center; gap: 7px; margin-top: 12px; color: var(--muted); font-size: .75rem; }
+.month-legend span { width: 10px; height: 10px; border-radius: 3px; background: var(--brand); }
 .badges-widget .widget-title { margin-bottom: 12px; }
 .badge-count { margin-left: auto; color: var(--muted); font-size: .75rem; white-space: nowrap; }
 .badge-list { display: grid; gap: 6px; list-style: none; padding: 0; margin: 0; }
