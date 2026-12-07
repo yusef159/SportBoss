@@ -50,7 +50,18 @@ SportBoss runs the web app and optional Telegram reminders in one container on p
 
 Compose publishes port 8787 on the Pi's network interfaces. On the Pi, run `ip -br -4 addr show` to find its home network address. On a phone connected to the same network, open `http://PI_LAN_IP:8787` using that address.
 
-On iPhone over local HTTP, tap the workout microphone, dictate into the command field with the keyboard microphone, then tap **Run**. To show the keyboard microphone, enable Dictation in **Settings → General → Keyboard**. The workout microphone can listen directly when the page has a secure connection and the browser supports speech recognition. [Apple’s iPhone Dictation guide](https://support.apple.com/en-us/guide/iphone/iph2c0651d2/ios)
+### One-tap workout microphone on home Wi-Fi
+
+Safari requires a secure connection for direct speech recognition. To use it on the home network, set `LAN_IP` in the Pi checkout’s `.env` to the Pi’s LAN IPv4 address. From that checkout, start SportBoss with the optional HTTPS proxy and export its public root certificate.
+
+~~~sh
+docker compose -f compose.yaml -f compose.lan.yaml up -d --build
+docker compose -f compose.yaml -f compose.lan.yaml cp lan-https:/data/caddy/pki/authorities/local/root.crt ./sportboss-root.crt
+~~~
+
+Transfer that certificate from your Pi to your iPhone through a trusted channel. Install its profile in Settings, then enable it under **General → About → Certificate Trust Settings**. Keep the proxy’s certificate volume across updates. [Apple’s certificate trust instructions](https://support.apple.com/en-us/102390)
+
+Open `https://PI_LAN_IP:8443` in Safari on home Wi-Fi, substituting the same IP address. During a workout, tap the microphone and grant the requested permissions. Say “20 kilos,” “eight reps,” or “complete set.” Listening resumes after each spoken confirmation while the workout is active.
 
 ### Private HTTPS access with Tailscale
 

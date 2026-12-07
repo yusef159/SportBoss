@@ -1,0 +1,14 @@
+services:
+  lan-https:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      LAN_IP: ${LAN_IP:?Set LAN_IP to the Pi's home Wi-Fi or Ethernet address}
+    ports:
+      - "${LAN_IP}:8443:8443"
+    volumes:
+      - ./Caddyfile.lan:/etc/caddy/Caddyfile:ro
+      - lan-certificates:/data
+
+volumes:
+  lan-certificates:

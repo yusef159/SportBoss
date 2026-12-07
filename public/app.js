@@ -85,7 +85,6 @@ let filters = { search: '', equipment: '', region: '', routine: '', sort: '' };
 let activeValues = { kg: 0, reps: 10 };
 let activeKey;
 let voiceWorkout;
-let voiceDictation = false;
 let voiceCapture;
 let voiceRestart;
 let voiceFeedback;
@@ -448,10 +447,6 @@ function training(workout) {
     '<div class="set-actions">' + button('Complete set', 'complete', 'check', 'primary complete', rest ? 'disabled' : '') +
     button('Workout microphone', 'toggle-voice', 'mic', 'secondary icon-only workout-mic', 'aria-pressed="false" aria-describedby="voice-status"') +
     '</div><p id="voice-status" class="voice-status hint" role="status"></p>' +
-    '<form id="workout-dictation" hidden><p id="dictation-help" class="hint">Use your keyboard microphone to dictate a command, then tap Run.</p>' +
-    '<div class="dictation-controls"><input name="command" aria-label="Workout command" aria-describedby="dictation-help" ' +
-    'placeholder="Eight reps" enterkeyhint="go" autocomplete="off" required>' +
-    '<button type="submit" class="button secondary compact">Run</button></div></form>' +
     '<div class="set-controls">' + weight + '<div class="rep-control"><span class="control-label">' + (item.timed ? 'Duration' : 'Repetitions') +
     '</span><div class="stepper">' + button('Decrease', 'rep-minus', 'minus', 'secondary icon-only') +
     '<strong id="rep-val">' + activeValues.reps + (item.timed ? 's' : '') + '</strong>' +
@@ -530,7 +525,6 @@ function updateVoiceStatus(message) {
   control.setAttribute('aria-pressed', String(Boolean(voiceWorkout)));
   const status = app.querySelector('#voice-status');
   if (status.textContent !== message) status.textContent = message;
-  app.querySelector('#workout-dictation').hidden = !voiceDictation;
 }
 function cancelVoiceCapture() {
   if (!voiceCapture || voiceCapture.cancelled) return;
@@ -547,7 +541,6 @@ function cancelVoiceCapture() {
 }
 function stopWorkoutVoice(message = '') {
   voiceWorkout = undefined;
-  voiceDictation = false;
   clearTimeout(voiceRestart);
   cancelVoiceCapture();
   stopVoiceFeedback();
@@ -559,7 +552,7 @@ function resumeWorkoutVoice() {
     if (!voiceFeedback.utterance) playVoiceFeedback(voiceFeedback);
     return;
   }
-  if (!voiceWorkout || voiceDictation) return;
+  if (!voiceWorkout) return;
   clearTimeout(voiceRestart);
   voiceRestart = setTimeout(startVoiceCapture, 250);
 }
@@ -634,7 +627,7 @@ function applyWorkoutCommand(transcript, workout) {
 }
 function startVoiceCapture() {
   const workout = data?.pending;
-  if (!voiceWorkout || voiceDictation || voiceCapture || voiceFeedback || busy || restAlarm.playing ||
+  if (!voiceWorkout || voiceCapture || voiceFeedback || busy || restAlarm.playing ||
       workout?.id !== voiceWorkout || document.hidden || dialog.open) return;
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   try {
@@ -1065,7 +1058,12 @@ document.addEventListener('click', async event => {
   const workout = data?.pending;
   const id = workout?.id;
   if (action === 'toggle-voice') {
-    voiceDictation = !window.isSecureContext || !(window.SpeechRecognition || window.webkitSpeechRecognition);
+    if (!window.isSecureContext) {
+      return updateVoiceStatus('Open the Pi’s trusted HTTPS address to use the workout microphone.');
+    }
+    if (!(window.SpeechRecognition || window.webkitSpeechRecognition)) {
+      return updateVoiceStatus('Speech recognition is unavailable in this browser.');
+    }
     voiceWorkout = id;
     updateVoiceStatus('');
     try {
@@ -1074,8 +1072,7 @@ document.addEventListener('click', async event => {
       primer.volume = 0;
       window.speechSynthesis.speak(primer);
     } catch { /* Voice commands can still run without speech playback. */ }
-    if (voiceDictation) app.querySelector('#workout-dictation input').focus();
-    else startVoiceCapture();
+    startVoiceCapture();
     return;
   }
   if (action === 'select') {
@@ -1203,7 +1200,7 @@ async function runWorkoutAction(control, workout, fromVoice = false) {
     if (action === 'complete') {
       if (voiceWorkout) {
         cancelVoiceCapture();
-        updateVoiceStatus(voiceDictation ? 'Saving set…' : 'Mic on. Saving set…');
+        updateVoiceStatus('Mic on. Saving set…');
       }
       const set = { id, ordinal: workout.sets.length, ...activeValues };
       const result = await api('set', set);
@@ -1267,7 +1264,6 @@ async function runWorkoutAction(control, workout, fromVoice = false) {
     }
   } finally {
     busy = false;
-    if (action === 'complete' && voiceDictation) updateVoiceStatus('');
     resumeWorkoutVoice();
     restAlarm.schedule(data?.pending?.rest_until ?? null);
     control.disabled = false;
@@ -1308,19 +1304,6 @@ document.addEventListener('change', event => {
   }
 });
 document.addEventListener('submit', async event => {
-  if (event.target.id === 'workout-dictation') {
-    event.preventDefault();
-    const workout = data?.pending;
-    if (busy || !voiceDictation || !workout?.next || workout.id !== voiceWorkout) return;
-    const input = event.target.elements.command;
-    const transcript = input.value.trim();
-    if (!transcript) return;
-    input.value = '';
-    input.blur();
-    stopVoiceFeedback();
-    applyWorkoutCommand(transcript, workout);
-    return;
-  }
   if (event.target.id !== 'settings-form') return;
   event.preventDefault();
   if (busy) return;
