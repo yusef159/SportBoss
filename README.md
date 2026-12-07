@@ -50,6 +50,8 @@ SportBoss runs the web app and optional Telegram reminders in one container on p
 
 Compose publishes port 8787 on the Pi's network interfaces. On the Pi, run `ip -br -4 addr show` to find its home network address. On a phone connected to the same network, open `http://PI_LAN_IP:8787` using that address.
 
+On iPhone over local HTTP, tap the workout microphone, dictate into the command field with the keyboard microphone, then tap **Run**. To show the keyboard microphone, enable Dictation in **Settings → General → Keyboard**. The workout microphone can listen directly when the page has a secure connection and the browser supports speech recognition. [Apple’s iPhone Dictation guide](https://support.apple.com/en-us/guide/iphone/iph2c0651d2/ios)
+
 ### Private HTTPS access with Tailscale
 
 For access away from home, you can use Tailscale Serve with the Pi and phone joined to the same tailnet.

@@ -227,6 +227,9 @@ progress::-moz-progress-bar { background: var(--brand); border-radius: 10px; }
 }
 .voice-status { color: var(--muted); margin: 6px 0 0; }
 .voice-status:empty { margin: 0; }
+#workout-dictation { margin-top: 8px; }
+.dictation-controls { display: flex; gap: 8px; margin-top: 6px; }
+.dictation-controls input { flex: 1; min-width: 0; padding: 0 10px; border: 1px solid var(--edge); border-radius: 10px; background: var(--raised); }
 .active-exercise { display: flex; flex-direction: column; gap: 15px; }
 .active-photo { width: 100%; height: clamp(140px, 32vw, 245px); border-radius: 12px; }
 .active-exercise h2 { font-size: clamp(1.5rem, 4vw, 2.05rem); margin-top: 4px; }
