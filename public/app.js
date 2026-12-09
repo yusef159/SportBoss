@@ -32,11 +32,11 @@ const icons = {
   lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/>',
   flame: '<path d="M12 22a7 7 0 0 0 7-7c0-4-2-7-4-9 .5 3-1 4-2 4-2 0-3-3-2-8-4 3-6 8-6 13a7 7 0 0 0 7 7Z"/><path d="M12 22a3 3 0 0 0 3-3c0-2-2-4-3-5-1 1-3 3-3 5a3 3 0 0 0 3 3Z"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',
+  expand: '<path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>',
 };
 const icon = (name, size = 20) => '<svg aria-hidden="true" width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + (icons[name] || icons.dumbbell) + '</svg>';
 const labels = { upper: 'Upper Body', lower: 'Lower Body', full: 'Full Body' };
 const descriptions = { upper: 'Chest, back, shoulders, biceps, triceps & abs', lower: 'Quads, hamstrings, glutes, calves & abs', full: 'Upper and lower body in one session' };
-const gearOptions = ['Bodyweight', 'Dumbbells', 'Bench', 'Cable', 'Machine'];
 const badgeIcons = { workouts: 'trophy', goalWeeks: 'calendar', streak: 'flame', weights: 'dumbbell' };
 const homeStyles = { default: 'SportBoss green', ember: 'Ember', glacier: 'Glacier', orchid: 'Orchid', spotlight: 'Spotlight header' };
 const app = document.querySelector('#app');
@@ -72,7 +72,7 @@ function workoutTiming({ started, finished }) {
     '</span><span class="workout-timing-chip">' + icon('clock', 14) + '<span>' + time(started, startClock) +
     ' – ' + time(finished, (overnight ? endDate + ' ' : '') + endClock) + '</span></span></span>';
 }
-let data, library, exercises;
+let data, library, exercises, gearOptions, exerciseTypes, exerciseAiConfigured;
 let view = metaView();
 let busy = false;
 let timer;
@@ -171,12 +171,17 @@ function button(label, action, symbol, className = 'primary', attributes = '') {
   return '<button type="button" class="button ' + className + '" data-action="' + action + '" ' + attributes + '>' +
     (symbol ? icon(symbol, 19) : '') + '<span>' + label + '</span></button>';
 }
-function photo(exercise, cls = '', expandable = true) {
+function exerciseImage(exercise, { className = '', lazy = false } = {}) {
+  return '<img class="' + className + '" src="' + safe(exercise.image) + '?v=2" alt="' + safe(exercise.name) +
+    '"' + (lazy ? ' loading="lazy"' : '') + ' decoding="async">';
+}
+function photo(exercise, { className: cls = '', expandable = true, lazy = true } = {}) {
   if (!exercise?.image) return '<div class="photo ' + cls + '">' + icon('dumbbell', 30) + '</div>';
-  const image = '<img src="' + safe(exercise.image) + '" alt="' + safe(exercise.name) + '" loading="lazy" decoding="async">';
+  const image = exerciseImage(exercise, { lazy });
   if (!expandable) return '<div class="photo ' + cls + '">' + image + '</div>';
   return '<button type="button" class="photo photo-button ' + cls + '" data-action="view-photo" data-id="' + safe(exercise.id) +
-    '" aria-label="Enlarge image for ' + safe(exercise.name) + '">' + image + '</button>';
+    '" aria-haspopup="dialog" aria-label="Enlarge image for ' + safe(exercise.name) + '">' + image +
+    '<span class="photo-expand" aria-hidden="true">' + icon('expand', 15) + '</span></button>';
 }
 function weeklyConsistency() {
   const { week, today, weeklyGoal } = data.progress;
@@ -374,12 +379,13 @@ function planReview(workout) {
 }
 function preview(workout) {
   const excluded = new Set(data.settings.excluded);
-  const needsSwap = workout.plan.some(slot => excluded.has(slot.id));
+  const needsSwap = workout.plan.some(slot => excluded.has(slot.id) || exercises.get(slot.id)?.deleted);
   const lines = workout.plan.map((slot, index) => {
     const item = exercises.get(slot.id);
     return '<div class="exercise-row">' + photo(item) + '<div class="row-copy"><strong>' + (index + 1) + '. ' + safe(item.name) +
       '</strong><span>' + safe(item.muscle) + ' · ' + safe(item.gear.join(' + ')) + '</span>' +
-      (excluded.has(item.id) ? '<span class="exclusion-label">Excluded from routine</span>' : '') + '</div><span class="set-target">' +
+      (item.deleted ? '<span class="exclusion-label">Deleted from library</span>' :
+        excluded.has(item.id) ? '<span class="exclusion-label">Excluded from routine</span>' : '') + '</div><span class="set-target">' +
       slot.sets + ' × ' + slot.reps + (item.timed ? ' sec' : '') + '</span>' +
       button('Swap', 'swaps', 'swap', 'secondary compact', 'data-index="' + index + '"') + '</div>';
   }).join('');
@@ -387,7 +393,7 @@ function preview(workout) {
     '<section class="panel session-panel"><div class="session-header"><div><h2>Workout plan</h2><p>' + workout.plan.length +
     ' exercises · ' + workout.totalSets + ' sets · About ' + workout.estimatedMinutes + ' min</p><p>' + sourceText(workout) + '</p></div>' +
     button('Discard', 'discard-preview', null, 'subtle compact') + '</div><div class="exercise-list">' + lines +
-    '</div>' + planReview(workout) + (needsSwap ? '<p class="hint">Swap or restore the excluded exercises before starting.</p>' : '') +
+    '</div>' + planReview(workout) + (needsSwap ? '<p class="hint">Swap or restore unavailable exercises before starting.</p>' : '') +
     '<footer>' + button('Start workout', 'start', 'play', 'primary', needsSwap ? 'disabled' : '') + '</footer></section>';
 }
 function minutesSeconds(totalSeconds) {
@@ -435,10 +441,12 @@ function training(workout) {
     '</div></div><span class="ruler-marker"></span></div></div>';
   return trainingHeader(workout, exerciseIndex + 1) +
     '<section class="panel session-panel workout-active"><progress aria-label="Sets completed" value="' + workout.sets.length + '" max="' +
-    workout.totalSets + '"></progress><div class="active-exercise">' + photo(item, 'active-photo') + '<div><div class="eyebrow">' +
+    workout.totalSets + '"></progress><div class="active-exercise"><div class="active-exercise-copy"><div class="eyebrow">' +
     safe(item.muscle) + '</div><h2>' + safe(item.name) + '</h2><p>' + safe(item.pattern) + ' · ' + safe(item.gear.join(' + ')) +
-    '</p><p class="previous">' + (workout.previous ? 'Last session · ' + (workout.previous.kg ? workout.previous.kg + ' kg × ' : '') +
-    workout.previous.reps + (item.timed ? ' sec' : ' reps') : 'First session for this exercise') + '</p></div></div>' +
+    '</p>' + (item.instruction ? '<p>' + safe(item.instruction) + '</p>' : '') +
+    '<p class="previous">' + (workout.previous ? 'Last session · ' + (workout.previous.kg ? workout.previous.kg + ' kg × ' : '') +
+    workout.previous.reps + (item.timed ? ' sec' : ' reps') : 'First session for this exercise') + '</p></div>' +
+    photo(item, { className: 'active-photo', lazy: false }) + '</div>' +
     '<section id="rest-banner" class="rest-banner' + (restEnding ? ' rest-ending' : '') + '" aria-labelledby="rest-title" ' + (rest ? '' : 'hidden') +
     '><div class="rest-ring" style="--rest-fill:' + restFill(remainingRest, data.settings.rest) +
     '"><strong id="rest-count" role="timer" aria-label="Rest time remaining">' + minutesSeconds(rest) +
@@ -682,9 +690,11 @@ function libraryGrid() {
   const cards = strengthData?.cards;
   const query = filters.search.trim().toLowerCase();
   const items = library.filter(item => {
+    if (Boolean(item.deleted) !== (filters.routine === 'deleted')) return false;
     const searchable = [item.name, item.muscle, item.pattern, ...item.gear].join(' ').toLowerCase();
     return (!query || searchable.includes(query)) && (!filters.equipment || item.gear.includes(filters.equipment)) &&
-      (!filters.region || item.region === filters.region) && (!filters.routine || excluded.has(item.id) === (filters.routine === 'excluded'));
+      (!filters.region || item.region === filters.region) &&
+      (!['included', 'excluded'].includes(filters.routine) || excluded.has(item.id) === (filters.routine === 'excluded'));
   });
   if (cards && filters.sort) items.sort((a, b) => {
     const first = cards[a.id];
@@ -702,16 +712,22 @@ function libraryGrid() {
         safe(item.muscle) + '</span><h2>' +
         safe(item.name) + '</h2><p>' + safe(item.pattern) + ' · ' + safe(item.gear.join(' + ')) + '</p>' +
         (covered.has(item.id) ? '<small class="covered">' + icon('check', 14) + ' Completed this cycle</small>' : '') +
-        exerciseStrength(cards?.[item.id]) +
-        button(label + (omitted ? '<small class="routine-status">Excluded</small>' : ''),
-          'exercise-preference', omitted ? 'plus' : 'minus', 'secondary compact routine-button' + (omitted ? ' is-excluded' : ''),
-          'data-exercise-id="' + safe(item.id) + '" data-excluded="' + !omitted + '" aria-label="' +
-          label + ' ' + safe(item.name) + (omitted ? ' to your routine, currently excluded' : ' from your routine') + '"') + '</div></article>';
+        exerciseStrength(cards?.[item.id]) + '<div class="library-card-actions">' +
+        (item.deleted ? button('Restore', 'restore-exercise', 'plus', 'secondary compact',
+          'data-id="' + safe(item.id) + '" aria-label="Restore ' + safe(item.name) + ' to library"') :
+          button(label + (omitted ? '<small class="routine-status">Excluded</small>' : ''),
+            'exercise-preference', omitted ? 'plus' : 'minus', 'secondary compact routine-button' + (omitted ? ' is-excluded' : ''),
+            'data-exercise-id="' + safe(item.id) + '" data-excluded="' + !omitted + '" aria-label="' +
+            label + ' ' + safe(item.name) + (omitted ? ' to your routine, currently excluded' : ' from your routine') + '"') +
+          '<button type="button" class="button subtle icon-only library-delete" data-action="confirm-delete-exercise" data-id="' +
+          safe(item.id) + '" aria-label="Delete ' + safe(item.name) + '" title="Delete exercise">' + icon('trash', 17) + '</button>') +
+        '</div></div></article>';
     }).join('') + '</div>' + (items.length ? '' : '<div class="panel empty">No exercises match these filters.</div>');
 }
 const option = (value, text, current) => '<option value="' + safe(value) + '"' + (value === current ? ' selected' : '') + '>' + safe(text) + '</option>';
 function libraryPage() {
-  return title('Exercise Library', 'See your strength progress and manage which exercises appear in future workouts.') +
+  return title('Exercise Library', 'See your strength progress and manage which exercises appear in future workouts.',
+    button('Add exercise', 'add-exercise', 'plus')) +
     '<div class="filters"><label class="search-field">' + icon('search') +
     '<input id="search" type="search" aria-label="Search exercises" placeholder="Search exercises" value="' + safe(filters.search) + '"></label>' +
     '<select id="region" aria-label="Body region">' + option('', 'All body regions', filters.region) +
@@ -719,11 +735,154 @@ function libraryPage() {
     '<select id="equipment" aria-label="Equipment">' + option('', 'All equipment', filters.equipment) +
     gearOptions.map(gear => option(gear, gear, filters.equipment)).join('') + '</select><select id="routine" aria-label="Workout inclusion">' +
     option('', 'All routine statuses', filters.routine) + option('included', 'Included', filters.routine) +
-    option('excluded', 'Excluded', filters.routine) + '</select><select id="sort" aria-label="Sort exercises">' +
+    option('excluded', 'Excluded', filters.routine) + option('deleted', 'Deleted', filters.routine) +
+    '</select><select id="sort" aria-label="Sort exercises">' +
     option('', 'Catalog order', filters.sort) + option('highest', 'Highest improvement', filters.sort) +
     option('lowest', 'Lowest improvement', filters.sort) + option('recent', 'Recently performed', filters.sort) +
     '</select></div><div id="library-strength-status">' + (strengthError ? strengthStatus() : '') +
     '</div><div id="library-results">' + libraryGrid() + '</div>';
+}
+async function loadExerciseLibrary() {
+  const result = await api('exercise-library');
+  library = result.items;
+  exercises = new Map(library.map(item => [item.id, item]));
+  gearOptions = result.equipment;
+  exerciseTypes = result.types;
+  exerciseAiConfigured = result.aiConfigured;
+}
+async function refreshExerciseLibrary() {
+  [data] = await Promise.all([api('overview'), loadExerciseLibrary()]);
+  clearStrength();
+  render();
+}
+async function readExercisePhoto(file) {
+  if (file.size > 15 * 1024 * 1024) throw new Error('Choose an image smaller than 15 MB.');
+  const bitmap = await createImageBitmap(file);
+  try {
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 1536 / Math.max(bitmap.width, bitmap.height));
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext('2d', { alpha: false });
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', .86).split(',')[1];
+  } finally { bitmap.close(); }
+}
+function showExerciseForm() {
+  const categories = exerciseTypes.map(type => option(type.id, type.pattern + ' · ' + type.muscle, '')).join('');
+  const choices = gearOptions.map(item => '<label><input type="checkbox" name="gear" value="' +
+    safe(item) + '"> ' + safe(item) + '</label>').join('');
+  showDialog('Add exercise', '<form id="add-exercise-form" class="exercise-form"><fieldset class="exercise-form-fields">' +
+    '<label for="new-exercise-name">Exercise name<input id="new-exercise-name" name="name" required minlength="2" maxlength="80" ' +
+    'placeholder="e.g. Kettlebell Goblet Squat" autofocus></label>' +
+    '<div class="exercise-draft-row"><button type="button" class="button secondary compact" id="exercise-draft"' +
+    (exerciseAiConfigured ? '' : ' disabled aria-describedby="exercise-ai-hint"') + '>Fill with AI</button>' +
+    '<p id="exercise-ai-hint" class="hint">' + (exerciseAiConfigured ? 'Enter a name to draft the details and photo.' :
+      'Set OPENAI_API_KEY on the server to use AI.') + '</p></div>' +
+    '<div class="exercise-form-pair"><label for="new-exercise-type">Movement and muscle<select id="new-exercise-type" name="classification" required>' +
+    option('', 'Select a category', '') + categories + '</select></label>' +
+    '<label for="new-exercise-tracking">Track sets by<select id="new-exercise-tracking" name="tracking" required>' +
+    option('', 'Select tracking', '') + option('reps', 'Repetitions', '') + option('time', 'Seconds', '') + '</select></label></div>' +
+    '<fieldset class="exercise-equipment"><legend>Required equipment</legend><div>' + choices + '</div></fieldset>' +
+    '<label for="new-exercise-cue">Form cue <small>(optional)</small><input id="new-exercise-cue" name="instruction" maxlength="220"></label>' +
+    '<label for="new-exercise-photo"><span class="exercise-photo-label">Exercise photo</span><input id="new-exercise-photo" name="photo" type="file" ' +
+    'accept="image/jpeg,image/png,image/webp" required></label>' +
+    '<img class="exercise-draft-photo" alt="Exercise photo preview" hidden></fieldset>' +
+    '<div class="exercise-form-footer"><p class="exercise-form-message" role="status"></p><div class="dialog-actions">' +
+    button('Cancel', 'close', null, 'secondary') + '<button class="button primary" type="submit">Add to library</button></div></div></form>',
+  'exercise-form-dialog');
+  const form = dialog.querySelector('#add-exercise-form');
+  const fields = form.querySelector('.exercise-form-fields');
+  const draftButton = form.querySelector('#exercise-draft');
+  const submit = form.querySelector('[type="submit"]');
+  const status = form.querySelector('.exercise-form-message');
+  const preview = form.querySelector('.exercise-draft-photo');
+  const name = form.elements.namedItem('name');
+  const photoField = form.elements.photo;
+  const photoLabel = form.querySelector('.exercise-photo-label');
+  const stillOpen = () => dialog.open && form.isConnected;
+  let image;
+  let readingPhoto = false;
+  const setImage = value => {
+    image = value;
+    photoField.required = !image;
+    photoLabel.textContent = image ? 'Replace exercise photo (optional)' : 'Exercise photo';
+    preview.hidden = !image;
+    if (image) preview.src = 'data:image/jpeg;base64,' + image;
+    else preview.removeAttribute('src');
+  };
+  const setWorking = working => {
+    fields.disabled = submit.disabled = working;
+    form.setAttribute('aria-busy', String(working));
+  };
+  photoField.addEventListener('change', async () => {
+    const file = photoField.files[0];
+    if (!file) return;
+    readingPhoto = true;
+    photoField.disabled = submit.disabled = draftButton.disabled = true;
+    try {
+      setImage(await readExercisePhoto(file));
+      status.textContent = '';
+    } catch (error) {
+      photoField.value = '';
+      status.textContent = error instanceof DOMException ? 'Choose a readable JPEG, PNG or WebP photo.' : error.message;
+    } finally {
+      readingPhoto = false;
+      photoField.disabled = submit.disabled = false;
+      draftButton.disabled = !exerciseAiConfigured;
+    }
+  });
+  draftButton.addEventListener('click', async () => {
+    if (readingPhoto || !name.reportValidity()) return;
+    const exerciseName = name.value;
+    setWorking(true);
+    status.textContent = 'Generating an exercise draft and photo…';
+    try {
+      const draft = await api('exercise-draft', { name: exerciseName });
+      if (!stillOpen()) return;
+      name.value = draft.name;
+      form.elements.classification.value = draft.classification;
+      form.elements.tracking.value = draft.timed ? 'time' : 'reps';
+      form.elements.instruction.value = draft.instruction;
+      for (const field of form.querySelectorAll('[name="gear"]')) field.checked = draft.gear.includes(field.value);
+      if (draft.image) {
+        photoField.value = '';
+        setImage(draft.image);
+      }
+      status.textContent = draft.image ? 'Review the details and photo before adding.' :
+        draft.imageError + (image ? ' Your selected photo is ready.' : ' You can upload a photo.');
+    } catch (error) {
+      if (stillOpen()) status.textContent = error.message;
+    } finally { setWorking(false); }
+  });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (fields.disabled || readingPhoto) return;
+    const input = new FormData(form);
+    if (!input.getAll('gear').length || !image) {
+      status.textContent = 'Choose the required equipment and an exercise photo.';
+      return;
+    }
+    setWorking(true);
+    status.textContent = 'Saving exercise…';
+    try {
+      await api('add-exercise', {
+        name: input.get('name'), classification: input.get('classification'), gear: input.getAll('gear'),
+        timed: input.get('tracking') === 'time', instruction: input.get('instruction'), image,
+      });
+      filters = { search: name.value.trim().replace(/\s+/g, ' '), equipment: '', region: '', routine: '', sort: '' };
+      if (stillOpen()) dialog.close();
+      await refreshExerciseLibrary();
+      document.querySelector('#search')?.focus({ preventScroll: true });
+      notify('Exercise added to your library.');
+    } catch (error) {
+      if (stillOpen()) status.textContent = error.message;
+      else notify(error.message);
+    } finally { setWorking(false); }
+  });
+  name.focus();
 }
 const strengthNumber = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 const strengthDay = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
@@ -1032,7 +1191,9 @@ function clearStrength() {
   strengthData = strengthRequest = strengthError = strengthIndex = undefined;
 }
 async function mutation(path, body) {
-  applyMutation(await api(path, body));
+  const result = await api(path, body);
+  if (result.pending?.plan.some(item => !exercises.has(item.id))) await loadExerciseLibrary();
+  applyMutation(result);
 }
 function applyMutation(result) {
   data = result;
@@ -1082,6 +1243,31 @@ document.addEventListener('click', async event => {
     return;
   }
   if (action === 'close') { dialog.close(); return; }
+  if (action === 'add-exercise') { showExerciseForm(); return; }
+  if (action === 'confirm-delete-exercise') {
+    const exercise = exercises.get(control.dataset.id);
+    showDialog('Delete ' + safe(exercise.name) + '?',
+      '<p>This removes the exercise from your library and future workouts. Your workout history is kept.</p>' +
+      '<div class="dialog-actions">' + button('Cancel', 'close', null, 'secondary', 'autofocus') +
+      button('Delete exercise', 'delete-exercise', 'trash', 'danger', 'data-id="' + safe(exercise.id) + '"') + '</div>');
+    dialog.querySelector('[autofocus]').focus();
+    return;
+  }
+  if (action === 'delete-exercise' || action === 'restore-exercise') {
+    control.disabled = true;
+    try {
+      const { id: exerciseId } = control.dataset;
+      const exercise = exercises.get(exerciseId);
+      const deleted = action === 'delete-exercise';
+      await api(action, { id: exerciseId, confirm: deleted });
+      if (deleted) dialog.close();
+      await refreshExerciseLibrary();
+      document.querySelector(deleted ? '#search' : '#routine')?.focus({ preventScroll: true });
+      notify(exercise.name + (deleted ? ' deleted from the library.' : ' restored to the library.'));
+    } catch (error) { notify(error.message); }
+    finally { control.disabled = false; }
+    return;
+  }
   if (action === 'consistency-range') {
     if (consistencyRange === control.dataset.range) return;
     consistencyRange = control.dataset.range;
@@ -1115,8 +1301,7 @@ document.addEventListener('click', async event => {
   }
   if (action === 'view-photo') {
     const exercise = exercises.get(control.dataset.id);
-    showDialog(safe(exercise.name), '<img class="full-photo" src="' + safe(exercise.image) + '" alt="' +
-      safe(exercise.name) + '">', 'photo-dialog');
+    showDialog(safe(exercise.name), exerciseImage(exercise, { className: 'full-photo' }), 'photo-dialog');
     return;
   }
   if (action === 'clear-recap') { recap = undefined; render(); return; }
@@ -1234,7 +1419,7 @@ async function runWorkoutAction(control, workout, fromVoice = false) {
       const from = workout.plan[index].id;
       const choices = await api('swaps', { id, index, from });
       showDialog('Swap exercise', choices.length ? choices.map(exercise => '<button class="swap-choice" data-action="swap" data-index="' +
-        index + '" data-from="' + safe(from) + '" data-exercise="' + safe(exercise.id) + '">' + photo(exercise, '', false) +
+        index + '" data-from="' + safe(from) + '" data-exercise="' + safe(exercise.id) + '">' + photo(exercise, { expandable: false }) +
         '<span><strong>' + safe(exercise.name) + '</strong><small>' + safe(exercise.muscle) + ' · ' +
         safe(exercise.gear.join(' + ')) + '</small></span>' + icon('swap', 17) + '</button>').join('') :
         '<p>No compatible replacements are available. Restore exercises in the library or update your equipment in Settings.</p>');
@@ -1260,7 +1445,7 @@ async function runWorkoutAction(control, workout, fromVoice = false) {
     } else notify(error.message);
     if (action === 'generate') control.querySelector('span').textContent = 'Generate workout';
     if ((error.status === 409 && action !== 'generate') || (error.status === 404 && action === 'history')) {
-      try { data = await api('overview'); clearStrength(); dialog.close(); render(); } catch { /* Keep the latest available view. */ }
+      try { dialog.close(); await refreshExerciseLibrary(); } catch { /* Keep the latest available view. */ }
     }
   } finally {
     busy = false;
@@ -1328,8 +1513,7 @@ window.addEventListener('hashchange', () => {
 });
 nav();
 try {
-  [data, library] = await Promise.all([api('overview'), api('catalog')]);
-  exercises = new Map(library.map(item => [item.id, item]));
+  [data] = await Promise.all([api('overview'), loadExerciseLibrary()]);
   render();
 } catch (error) {
   app.setAttribute('aria-busy', 'false');

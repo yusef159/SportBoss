@@ -133,6 +133,16 @@ Set TYPESAFE_API_KEY in .env and apply changes with docker compose up -d. Review
 
 In the same request, Jev compares the available orders for each candidate. The orders put explosive and multi-joint exercises before accessory and core work. Where possible, the app offers sequences that spread work across muscle groups or reduce equipment changes. Jev considers those trade-offs and the planned set targets. The app uses the default order when Jev has no usable order choice. The numbered preview and guided workout follow the saved order, and replacements keep their positions. Expand **How this workout was selected and ordered** for the order explanation and the original balance and equipment scores. [TypeSafe Choice](https://docs.typesafe.ai/primitives/choice)
 
+### Add and delete exercises
+
+In **Exercise Library**, choose **Add exercise**. Enter the name, movement and muscle group, required equipment, and whether sets are tracked by repetitions or time. Add a JPEG, PNG or WebP photo and optionally write a form cue. New exercises appear in future plans when their equipment is enabled in Settings.
+
+Use the trash icon on a card to remove the exercise from the library and future plans. Its completed workout history stays available. Select **Deleted** in the routine status filter to restore it. If an unstarted plan includes a deleted exercise, swap or restore it before starting.
+
+To use **Fill with AI**, create an [OpenAI project API key](https://platform.openai.com/api-keys), add `OPENAI_API_KEY` to the server's `.env`, then run `docker compose up -d --build`. For a direct Node launch, use `node --env-file-if-exists=.env server.mjs`. Enter an exercise name, generate the draft, and review the details and form in the photo before saving. Keep the key on the server and enable SportBoss sign-in if other people can reach the app.
+
+The defaults use [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) for the form and [GPT-Image-2.6 Flare](https://developers.openai.com/api/docs/models/gpt-image-2.6-flare) for one medium-quality landscape photo. The image accounts for most of the cost. Set `OPENAI_IMAGE_QUALITY=low` for lower-cost previews. See [OpenAI API pricing](https://developers.openai.com/api/docs/pricing) and the [image cost calculator](https://developers.openai.com/api/docs/guides/image-generation#calculating-costs).
+
 ### Telegram reminders
 
 1. Create a bot with @BotFather. Open the bot in Telegram and send it a message so that it can reach your chat.
@@ -156,7 +166,7 @@ The app checks every 20 seconds using Asia/Jerusalem, including daylight saving 
 
 ## Back up and restore
 
-Run these commands on the Pi in a Linux shell. The backup uses SQLite's online backup API and includes unfinished workouts, preferences, completed sets and reminder history.
+Run these commands on the Pi in a Linux shell. The backup uses SQLite's online backup API and includes unfinished workouts, preferences, completed sets, custom exercises and photos, library deletions, and reminder history.
 
 ~~~sh
 umask 077

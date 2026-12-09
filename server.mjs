@@ -4,9 +4,12 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { byId, catalog, equipment, kinds, swapPrescription } from './lib/catalog.mjs';
+import { equipment, exerciseTypes, kinds, swapPrescription } from './lib/catalog.mjs';
 import { newBadges } from './lib/badges.mjs';
 import { candidates, durationOptions, selectPlan, swapOptions } from './lib/planner.mjs';
+import { exerciseDetails, exerciseJpeg, exerciseLibrary, exerciseName, maxExerciseImageBytes,
+  sameExerciseName, saveExercise, setExerciseDeleted } from './lib/exercise-library.mjs';
+import { draftExercise } from './lib/openai-exercises.mjs';
 import { startReminders } from './reminders.mjs';
 import { strengthProgression } from './lib/strength-progression.mjs';
 import {
@@ -20,7 +23,7 @@ const headers = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
-  'Content-Security-Policy': "default-src 'self'; img-src 'self'; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
 };
 function json(response, code, body, additional) {
   response.writeHead(code, { ...headers, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...additional });
@@ -29,15 +32,17 @@ function json(response, code, body, additional) {
 function fail(message, status = 400) {
   throw Object.assign(new Error(message), { status });
 }
-async function readBody(request) {
+async function readBody(request, maxBytes = 16000) {
   if (!/^application\/json(?:;|$)/i.test(request.headers['content-type'] || '')) fail('Expected JSON.', 415);
-  let input = '';
+  const chunks = [];
+  let size = 0;
   for await (const chunk of request) {
-    input += chunk;
-    if (input.length > 16000) fail('Request is too large.', 413);
+    size += chunk.length;
+    if (size > maxBytes) fail('Request is too large.', 413);
+    chunks.push(chunk);
   }
   try {
-    const body = JSON.parse(input);
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     if (body && typeof body === 'object' && !Array.isArray(body)) return body;
   } catch { /* Use the same response for malformed and unexpected JSON. */ }
   fail('Invalid JSON.');
@@ -53,13 +58,17 @@ const phaseWorkout = (db, id, started) => {
 };
 
 async function api(db, request, path, typesafeKey, appState) {
+  const { openai } = appState;
   if (request.method === 'GET') {
     if (path === '/api/overview') return overview(db);
-    if (path === '/api/catalog') return catalog;
+    if (path === '/api/catalog') return exerciseLibrary(db).items.filter(item => !item.deleted);
+    if (path === '/api/exercise-library') {
+      return { items: exerciseLibrary(db).items, equipment, types: exerciseTypes, aiConfigured: Boolean(openai.key) };
+    }
     if (path === '/api/strength') return strengthProgression(db);
     if (path.startsWith('/api/trend/')) {
       const id = path.slice('/api/trend/'.length);
-      if (!byId.has(id)) fail('Exercise not found.', 404);
+      if (!exerciseLibrary(db).byId.has(id)) fail('Exercise not found.', 404);
       return exerciseTrend(db, id);
     }
     const match = /^\/api\/workout\/(\d+)$/.exec(path);
@@ -76,7 +85,41 @@ async function api(db, request, path, typesafeKey, appState) {
       (origin && !['http://' + request.headers.host, 'https://' + request.headers.host].includes(origin))) {
     fail('Cross-site requests are blocked.', 403);
   }
-  const data = await readBody(request);
+  const data = await readBody(request, path === '/api/add-exercise' ? Math.ceil(maxExerciseImageBytes / 3) * 4 + 16000 : undefined);
+  if (path === '/api/add-exercise') {
+    const details = exerciseDetails(data);
+    if (!details) fail('Enter a name, movement category, valid equipment and set tracking.');
+    const image = exerciseJpeg(data.image);
+    if (!image) fail('Choose a valid exercise photo up to 2 MB.');
+    return transaction(db, () => {
+      if (sameExerciseName(exerciseLibrary(db), details.name)) fail('An exercise with that name already exists.', 409);
+      return { id: saveExercise(db, details, image) };
+    });
+  }
+  if (path === '/api/exercise-draft') {
+    if (!openai.key) fail('Set OPENAI_API_KEY on the server to generate a draft.', 503);
+    const name = exerciseName(data.name);
+    if (!name) fail('Enter an exercise name between 2 and 80 characters.');
+    if (sameExerciseName(exerciseLibrary(db), name)) fail('An exercise with that name already exists.', 409);
+    if (appState.drafting) fail('An OpenAI exercise draft is already in progress.', 409);
+    appState.drafting = true;
+    try { return await draftExercise(name, openai); }
+    finally { appState.drafting = false; }
+  }
+  if (path === '/api/delete-exercise' || path === '/api/restore-exercise') {
+    const deleted = path === '/api/delete-exercise';
+    if (deleted && data.confirm !== true) fail('Confirm which exercise you want to delete.');
+    return transaction(db, () => {
+      const library = exerciseLibrary(db);
+      const exercise = library.byId.get(data.id);
+      if (!exercise) fail('Exercise not found.', 404);
+      if (!deleted && sameExerciseName(library, exercise.name, exercise.id)) {
+        fail('Delete the active exercise with this name before restoring this one.', 409);
+      }
+      setExerciseDeleted(db, exercise.id, deleted);
+      return { id: exercise.id };
+    });
+  }
   if (path === '/api/delete-workout') {
     if (!isInteger(data.id, 1, Number.MAX_SAFE_INTEGER) || data.confirm !== true) fail('Confirm which workout you want to delete.');
     return transaction(db, () => {
@@ -110,6 +153,7 @@ async function api(db, request, path, typesafeKey, appState) {
       fail('Check your training preferences.');
     }
     return transaction(db, () => {
+      const { byId } = exerciseLibrary(db);
       const active = pendingWorkout(db);
       if (active && active.plan.some(item => !byId.get(item.id)?.gear.every(piece => gear.includes(piece)))) {
         fail('Your current workout uses equipment you deselected.', 409);
@@ -136,7 +180,8 @@ async function api(db, request, path, typesafeKey, appState) {
     });
   }
   if (path === '/api/exercise-preference') {
-    if (!byId.has(data.id) || typeof data.excluded !== 'boolean') fail('Select a valid exercise and routine preference.');
+    const exercise = exerciseLibrary(db).byId.get(data.id);
+    if (!exercise || exercise.deleted || typeof data.excluded !== 'boolean') fail('Select a valid exercise and routine preference.');
     return transaction(db, () => {
       const settings = getSettings(db);
       const excluded = new Set(settings.excluded);
@@ -150,15 +195,18 @@ async function api(db, request, path, typesafeKey, appState) {
     if (!isKind(data.kind)) fail('Select a workout type.');
     if (pendingWorkout(db)) return overview(db);
     const { resetVersion } = appState;
+    const library = exerciseLibrary(db);
     const settings = getSettings(db);
     const history = completedWorkouts(db);
     let proposals;
-    try { proposals = candidates(data.kind, settings.gear, history, settings.excluded, settings); }
+    try { proposals = candidates(data.kind, settings.gear, history, settings.excluded, settings, library); }
     catch (error) { fail(error.message, 422); }
-    const { plan, source, review } = await selectPlan(data.kind, settings.gear, proposals, typesafeKey);
+    const { plan, source, review } = await selectPlan(data.kind, settings.gear, proposals, typesafeKey, fetch, library);
     return transaction(db, () => {
       if (appState.resetVersion !== resetVersion) fail('Training data was reset. Generate again.', 409);
       if (pendingWorkout(db)) return overview(db);
+      const latestLibrary = exerciseLibrary(db);
+      if (plan.some(item => latestLibrary.byId.get(item.id)?.deleted)) fail('The exercise library changed. Generate again.', 409);
       const current = getSettings(db);
       const latestHistory = completedWorkouts(db);
       if (current.gear.join() !== settings.gear.join() || current.excluded.join() !== settings.excluded.join() ||
@@ -179,14 +227,15 @@ async function api(db, request, path, typesafeKey, appState) {
         fail('This exercise changed. Refresh and try again.', 409);
       }
       const { gear, excluded } = getSettings(db);
+      const library = exerciseLibrary(db);
       const saved = db.prepare('SELECT content FROM workout_reviews WHERE workout=?').get(workout.id);
       const review = saved ? JSON.parse(saved.content) : {};
       const options = swapOptions(workout.kind, workout.plan, data.index, gear, completedWorkouts(db), excluded,
-        review.sequence?.slots);
+        review.sequence?.slots, library);
       if (path === '/api/swaps') return options;
       const replacement = options.find(exercise => exercise.id === data.exercise);
       if (!replacement) fail('Select a compatible replacement.');
-      workout.plan[data.index] = swapPrescription(workout.plan[data.index], replacement);
+      workout.plan[data.index] = swapPrescription(workout.plan[data.index], replacement, library.byId);
       db.prepare('UPDATE workouts SET plan=? WHERE id=?').run(JSON.stringify(workout.plan), workout.id);
       db.prepare('INSERT OR REPLACE INTO workout_reviews VALUES(?, ?)').run(workout.id, JSON.stringify({ ...review, modified: true }));
       return overview(db);
@@ -198,6 +247,8 @@ async function api(db, request, path, typesafeKey, appState) {
       if (!workout || workout.id !== data.id) fail('This workout changed. Refresh and try again.', 409);
       if (path === '/api/start' && !workout.started) {
         const { excluded } = getSettings(db);
+        const { byId } = exerciseLibrary(db);
+        if (workout.plan.some(item => byId.get(item.id)?.deleted)) fail('Swap or restore deleted exercises before starting.', 409);
         if (workout.plan.some(item => excluded.includes(item.id))) fail('Swap or restore excluded exercises before starting.', 409);
         db.prepare('UPDATE workouts SET started=? WHERE id=?').run(Date.now(), workout.id);
       }
@@ -221,7 +272,7 @@ async function api(db, request, path, typesafeKey, appState) {
         return { ...overview(db), summary: workout.finished ? summary(db, workout) : null };
       }
       if (!detail.next || ordinal !== detail.sets.length) fail('This workout changed. Refresh and try again.', 409);
-      const exercise = byId.get(detail.next.id);
+      const exercise = exerciseLibrary(db).byId.get(detail.next.id);
       if ((!exercise.timed && reps > 100) || (exercise.gear.includes('Bodyweight') && kg !== 0)) fail('Check your set details.');
       const now = Date.now();
       if (workout.rest_until > now) fail('Finish or skip the rest timer first.', 409);
@@ -247,10 +298,13 @@ const mimeTypes = {
   '.js': 'text/javascript; charset=utf-8', '.jpg': 'image/jpeg',
   '.woff2': 'font/woff2', '.svg': 'image/svg+xml',
 };
-export function createApp({ dataDir, username = 'form', password, typesafeKey = '', reminderEnv } = {}) {
+export function createApp({ dataDir, username = 'form', password, typesafeKey = '', openaiKey = '',
+  openaiTextModel = 'gpt-6-luna', openaiImageModel = 'gpt-image-2.6-flare', openaiImageQuality = 'medium', reminderEnv } = {}) {
   const db = openDatabase(dataDir);
   const credential = password ? digest('Basic ' + Buffer.from(username + ':' + password).toString('base64')) : null;
-  const appState = { resetVersion: 0 };
+  const appState = { resetVersion: 0, openai: {
+    key: openaiKey.trim(), textModel: openaiTextModel, imageModel: openaiImageModel, imageQuality: openaiImageQuality,
+  } };
   const server = createServer((request, response) => serve(db, request, response, credential, typesafeKey, appState));
   let stopReminders;
   if (reminderEnv) {
@@ -285,6 +339,14 @@ async function serve(db, request, response, credential, typesafeKey, appState) {
       return json(response, 200, result);
     }
     if (!['GET', 'HEAD'].includes(request.method)) fail('Method not allowed.', 405);
+    const exercisePhoto = /^\/exercise-images\/(custom-[a-f0-9-]{36})\.jpg$/.exec(path);
+    if (exercisePhoto) {
+      const image = db.prepare('SELECT image FROM library_exercises WHERE id=?').get(exercisePhoto[1])?.image;
+      if (!image) fail('Exercise photo not found.', 404);
+      response.writeHead(200, { ...headers, 'Content-Type': 'image/jpeg', 'Content-Length': image.length,
+        'Cache-Control': 'private, max-age=86400' });
+      return response.end(request.method === 'HEAD' ? undefined : image);
+    }
     const name = path === '/' ? 'index.html' : path.slice(1);
     if (!/^(?:index\.html|app\.js|rest-alarm\.js|workout-voice\.js|styles\.css|hero\.jpg|sportboss\.svg|[a-z-]+\.woff2|exercises\/[a-z0-9-]+\.jpg)$/.test(name)) fail('Page not found.', 404);
     const file = join(root, name);
@@ -310,6 +372,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   const server = createApp({
     username: process.env.APP_USER, password, typesafeKey: process.env.TYPESAFE_API_KEY,
+    openaiKey: process.env.OPENAI_API_KEY, openaiTextModel: process.env.OPENAI_TEXT_MODEL,
+    openaiImageModel: process.env.OPENAI_IMAGE_MODEL, openaiImageQuality: process.env.OPENAI_IMAGE_QUALITY,
     reminderEnv: process.env,
   });
   server.listen(Number(process.env.PORT || 8787), host, () => {

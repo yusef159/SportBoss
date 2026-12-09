@@ -385,8 +385,8 @@ test('reminders send once per scheduled Jerusalem day and skip completed days', 
   assert.equal(messages.length, 1);
 });
 
-async function startServer(directory, typesafeKey) {
-  const instance = createApp({ dataDir: directory, username: 'test', password: 'test-password', typesafeKey });
+async function startServer(directory, typesafeKey, openaiKey) {
+  const instance = createApp({ dataDir: directory, username: 'test', password: 'test-password', typesafeKey, openaiKey });
   instance.listen(0, '127.0.0.1');
   await once(instance, 'listening');
   const base = 'http://127.0.0.1:' + instance.address().port;
@@ -406,6 +406,108 @@ async function startServer(directory, typesafeKey) {
     await closed;
   } };
 }
+test('custom exercises and their photos survive deletion, training, and a restart', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'sportboss-library-'));
+  let server = await startServer(directory);
+  t.after(async () => { await server.stop(); await rm(directory, { recursive: true, force: true }); });
+  const exercise = {
+    name: 'Custom Dumbbell Row', classification: 'Horizontal pull / Back', timed: false, gear: ['Dumbbells'],
+    instruction: 'Pull your elbows toward your hips.',
+    image: await readFile(new URL('../public/exercises/bent-over-dumbbell-row.jpg', import.meta.url), 'base64'),
+  };
+  assert.equal((await server.request('/api/add-exercise', { ...exercise, image: '/untrusted.jpg' }))[0], 400);
+  assert.equal((await server.request('/api/add-exercise', { ...exercise, image: '/9j/2Q==' }))[0], 400);
+  assert.equal((await server.request('/api/add-exercise', { ...exercise, gear: [] }))[0], 400);
+  const [added, { id }] = await server.request('/api/add-exercise', exercise);
+  assert.equal(added, 200);
+  assert.equal((await server.request('/api/add-exercise', { ...exercise, name: ' CUSTOM  DUMBBELL ROW ' }))[0], 409);
+  const [catalogStatus, items] = await server.request('/api/catalog');
+  assert.equal(catalogStatus, 200);
+  const saved = items.find(item => item.id === id);
+  const image = await fetch(server.base + saved.image, {
+    headers: { Authorization: 'Basic ' + Buffer.from('test:test-password').toString('base64') },
+  });
+  assert.equal(image.headers.get('content-type'), 'image/jpeg');
+  assert.equal(Buffer.from(await image.arrayBuffer()).toString('base64'), exercise.image);
+  const db = openDatabase(directory);
+  saveSettings(db, { ...defaults, excluded: catalog.filter(item => item.muscle === 'Back').map(item => item.id) });
+  db.close();
+  const [generated, { pending }] = await server.request('/api/generate', { kind: 'upper' });
+  assert.equal(generated, 200);
+  assert.ok(pending.plan.some(item => item.id === id));
+  assert.equal((await server.request('/api/delete-exercise', { id }))[0], 400);
+  assert.equal((await server.request('/api/delete-exercise', { id, confirm: true }))[0], 200);
+  assert.equal((await server.request('/api/start', { id: pending.id }))[0], 409);
+  assert.equal((await server.request('/api/restore-exercise', { id }))[0], 200);
+  const [started, current] = await server.request('/api/start', { id: pending.id });
+  assert.equal(started, 200);
+  assert.equal((await server.request('/api/delete-exercise', { id, confirm: true }))[0], 200);
+  let workout = current.pending;
+  for (let ordinal = 0; ordinal < workout.totalSets; ordinal++) {
+    const [logged, result] = await server.request('/api/set', { id: pending.id, ordinal, kg: 0, reps: workout.next.reps });
+    assert.equal(logged, 200);
+    if (!result.pending) break;
+    workout = result.pending;
+    await server.request('/api/skip-rest', { id: pending.id, until: workout.rest_until });
+  }
+  await server.stop();
+  server = await startServer(directory);
+  const [, active] = await server.request('/api/catalog');
+  assert.ok(!active.some(item => item.id === id));
+  const [, library] = await server.request('/api/exercise-library');
+  assert.equal(library.items.find(item => item.id === id).deleted, true);
+  const [trendStatus, trend] = await server.request('/api/trend/' + id);
+  assert.equal(trendStatus, 200);
+  assert.ok(trend.length > 0);
+  const [historyStatus, history] = await server.request('/api/workout/' + pending.id);
+  assert.equal(historyStatus, 200);
+  assert.ok(history.exercises.find(item => item.id === id).sets.length > 0);
+  assert.equal((await server.request('/api/restore-exercise', { id }))[0], 200);
+  assert.ok((await server.request('/api/catalog'))[1].some(item => item.id === id));
+});
+
+test('OpenAI can fill a reviewable exercise draft, with a manual fallback if image generation fails', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'sportboss-ai-exercise-'));
+  let server = await startServer(directory);
+  t.after(async () => { await server.stop(); await rm(directory, { recursive: true, force: true }); });
+  const name = 'Kettlebell Goblet Squat';
+  assert.equal((await server.request('/api/exercise-draft', { name }))[0], 503);
+  await server.stop();
+  server = await startServer(directory, '', 'mock-openai-key');
+  const image = await readFile(new URL('../public/exercises/goblet-squat.jpg', import.meta.url), 'base64');
+  const draft = { isExercise: true, classification: 'Knee-dominant / Quads', gear: ['Kettlebell'], timed: false,
+    instruction: 'Keep your heels planted.', poses: 'Stand tall. Squat holding a kettlebell at the chest.' };
+  let failImage = false;
+  const fetchRequest = globalThis.fetch;
+  const provider = t.mock.method(globalThis, 'fetch', (url, options) => {
+    if (!url.startsWith('https://api.openai.com/')) return fetchRequest(url, options);
+    const input = JSON.parse(options.body);
+    if (url.endsWith('/responses')) {
+      assert.equal(input.model, 'gpt-6-luna');
+      assert.equal(input.input, name);
+      assert.equal(input.text.format.strict, true);
+      return Promise.resolve(Response.json({ output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(draft) }] }] }));
+    }
+    assert.equal(input.model, 'gpt-image-2.6-flare');
+    assert.equal(input.quality, 'medium');
+    assert.equal(input.n, 1);
+    return Promise.resolve(failImage ? Response.json({}, { status: 429 }) : Response.json({ data: [{ b64_json: image }] }));
+  });
+  const [status, result] = await server.request('/api/exercise-draft', { name });
+  assert.equal(status, 200);
+  assert.equal(result.image, image);
+  assert.equal(result.instruction, draft.instruction);
+  assert.equal(provider.mock.calls.filter(call => call.arguments[0].startsWith('https://api.openai.com/')).length, 2);
+  assert.ok(!(await server.request('/api/catalog'))[1].some(item => item.name === name));
+  failImage = true;
+  const [, partial] = await server.request('/api/exercise-draft', { name });
+  assert.equal(partial.image, null);
+  assert.equal(partial.classification, draft.classification);
+  assert.match(partial.imageError, /quota/);
+  assert.equal((await server.request('/api/add-exercise', result))[0], 200);
+  assert.equal((await server.request('/api/exercise-draft', { name }))[0], 409);
+});
+
 test('the saved Jev exercise order drives swaps and training after a restart', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'sportboss-sequence-'));
   let server = await startServer(directory, 'mock-key');
