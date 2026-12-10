@@ -154,6 +154,7 @@ The app checks every 20 seconds using Asia/Jerusalem, including daylight saving 
 
 ## Workouts and rotation
 
+- Workout history on Home shows the four most recent completed workouts. Choose **Show all workouts** to see the full list.
 - Settings starts with dumbbells, a bench and bodyweight enabled. Enable cable or machine equipment if you have it. Workouts require enough equipment and distinct exercises to cover each template.
 - Choose an upper/lower alternating split or full body in Settings. The alternating split recommends the opposite of your latest completed upper or lower session. Select a different workout or review your workout history on Home.
 - On Home, switch between Weekly and Monthly in the Consistency card. Weekly tracks consecutive weeks you meet your workout goal. Weeks run Sunday through Saturday in Jerusalem time. When upgrading from Monday-start weeks, SportBoss recalculates weekly achievements and streak badges using saved weekly goals where available and the current goal for other weeks. Changes to the goal preserve weeks already earned.
