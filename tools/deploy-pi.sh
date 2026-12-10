@@ -53,20 +53,46 @@ if ! git merge-base --is-ancestor "$previous" "$commit"; then
   echo "The Pi's main branch cannot fast-forward to the tested commit. Local commits were preserved." >&2
   exit 1
 fi
+# Preserve the optional LAN HTTPS service when pruning obsolete containers.
+lan_proxy=$(docker ps -aq --filter "label=com.docker.compose.project=$project" --filter 'label=com.docker.compose.service=lan-https')
 git merge --ff-only --no-overwrite-ignore "$commit"
 
 compose=(docker compose --project-name "$project" --env-file .env -f compose.yaml)
+if [[ -n "$lan_proxy" ]]; then
+  compose+=(-f compose.lan.yaml)
+fi
 if ! "${compose[@]}" config --quiet || ! "${compose[@]}" build app; then
   echo "The new revision could not be built. Restoring the previous checkout." >&2
   git reset --keep "$previous"
   exit 1
 fi
 up=(-d --no-build --pull never --remove-orphans --wait --wait-timeout 120)
-if ! "${compose[@]}" up "${up[@]}"; then
+start_services() {
+  "${compose[@]}" up "${up[@]}" || return 1
+  if [[ -n "$lan_proxy" ]] && ! git diff --quiet "$previous" "$commit" -- Caddyfile.lan; then
+    # Git can replace the inode behind Caddy's single-file bind mount.
+    "${compose[@]}" up "${up[@]}" --no-deps --force-recreate lan-https || return 1
+  fi
+}
+
+check_lan_https() {
+  [[ -n "$lan_proxy" ]] || return 0
+  local address ca_file status=0
+  address=$("${compose[@]}" port lan-https 8443) || return 1
+  ca_file=$(mktemp) || return 1
+  "${compose[@]}" exec -T lan-https cat /data/caddy/pki/authorities/local/root.crt > "$ca_file" &&
+    curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 5 \
+    --cacert "$ca_file" \
+    "https://$address/healthz" >/dev/null || status=$?
+  rm -f -- "$ca_file"
+  return "$status"
+}
+
+if ! start_services || ! check_lan_https; then
   echo "Deployment did not pass its health checks." >&2
   if [[ "$previous" == "$commit" ]]; then
     echo "The checkout was already at the tested commit. Inspect Docker Compose on the Pi." >&2
-  elif git reset --keep "$previous" && "${compose[@]}" build app && "${compose[@]}" up "${up[@]}"; then
+  elif git reset --keep "$previous" && "${compose[@]}" build app && start_services; then
     echo "Previous revision is healthy." >&2
   else
     echo "Rollback failed. Inspect Git and Docker Compose on the Pi." >&2

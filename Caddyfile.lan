@@ -1,3 +1,7 @@
+{
+	default_sni {$LAN_IP}
+}
+
 https://{$LAN_IP}:8443 {
 	tls internal
 	reverse_proxy app:8787
