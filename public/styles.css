@@ -395,6 +395,9 @@ select { border: 1px solid var(--edge); background: var(--panel); min-height: 46
 .history-row, .record { border: 0; border-top: 1px solid var(--edge); display: flex; justify-content: space-between; gap: 8px; align-items: center; width: 100%; font-size: .85rem; padding: 10px 0; line-height: 1.35; }
 .history-row { background: transparent; text-align: left; min-height: 60px; }
 .history-row:hover { background: #222320; }
+.history-disclosure > summary { width: fit-content; padding: 14px 0; color: var(--brand); font-size: .85rem; font-weight: 650; cursor: pointer; }
+.history-disclosure > summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.history-disclosure:not([open]) .history-hide, .history-disclosure[open] .history-show { display: none; }
 .history-details, .record > span { flex: 1; min-width: 0; }
 .history-row small, .record small { display: block; margin-top: 3px; }
 .workout-timing { display: flex; flex-wrap: wrap; gap: 4px 6px; font-variant-numeric: tabular-nums; }

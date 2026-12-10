@@ -306,10 +306,18 @@ function historyRow(row, day) {
     icon('chevron', 17) + '</button>';
 }
 function historyCard() {
-  const rows = data.progress.history.map(row => historyRow(row)).join('');
-  return '<section class="panel widget"><div class="widget-title"><span class="icon-box">' + icon('calendar') +
+  const recentLimit = 4;
+  const history = data.progress.history;
+  const recent = history.slice(0, recentLimit).map(row => historyRow(row)).join('');
+  const older = history.slice(recentLimit);
+  const expanded = app.querySelector('#older-workouts')?.open;
+  const disclosure = older.length ? '<details id="older-workouts" class="history-disclosure"' +
+    (expanded ? ' open' : '') + '><summary><span class="history-show">Show all workouts (' + history.length +
+    ')</span><span class="history-hide">Show fewer workouts</span></summary>' +
+    older.map(row => historyRow(row)).join('') + '</details>' : '';
+  return '<section class="panel widget" aria-labelledby="workout-history-heading"><div class="widget-title"><span class="icon-box">' + icon('calendar') +
     '</span><h2 id="workout-history-heading" tabindex="-1">Workout history</h2></div>' +
-    (rows || '<div class="empty">Your completed workouts will appear here.</div>') + '</section>';
+    (recent || '<div class="empty">Your completed workouts will appear here.</div>') + disclosure + '</section>';
 }
 function home(badgesOpen) {
   const pick = selectedKind || data.recommendation;
