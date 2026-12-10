@@ -4,6 +4,7 @@ services:
     restart: unless-stopped
     environment:
       LAN_IP: ${LAN_IP:?Set LAN_IP to the Pi's home Wi-Fi or Ethernet address}
+      LAN_HOSTNAME: ${LAN_HOSTNAME:-yusefpi.local}
     ports:
       - "${LAN_IP}:8443:8443"
     volumes:

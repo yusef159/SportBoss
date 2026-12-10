@@ -61,7 +61,7 @@ docker compose -f compose.yaml -f compose.lan.yaml cp lan-https:/data/caddy/pki/
 
 Transfer that certificate from your Pi to your iPhone through a trusted channel. Install its profile in Settings, then enable it under **General → About → Certificate Trust Settings**. Keep the proxy’s certificate volume across updates. [Apple’s certificate trust instructions](https://support.apple.com/en-us/102390)
 
-Open `https://PI_LAN_IP:8443` in Safari on home Wi-Fi, substituting the same IP address. During a workout, tap the microphone and grant the requested permissions. Say “20 kilos,” “eight reps,” or “complete set.” Listening resumes after each spoken confirmation while the workout is active.
+Open `https://PI_LAN_IP:8443` in Safari on home Wi-Fi, substituting the same IP address. You can also use `https://yusefpi.local:8443` when Bonjour resolves that name to the Pi. For a different Pi hostname, set `LAN_HOSTNAME` in `.env` to its full `.local` name before starting Compose. During a workout, tap the microphone and grant the requested permissions. Say “20 kilos,” “eight reps,” or “complete set.” Listening resumes after each spoken confirmation while the workout is active.
 
 ### Private HTTPS access with Tailscale
 

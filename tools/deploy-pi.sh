@@ -77,13 +77,14 @@ start_services() {
 
 check_lan_https() {
   [[ -n "$lan_proxy" ]] || return 0
-  local address ca_file status=0
+  local address lan_hostname ca_file status=0
   address=$("${compose[@]}" port lan-https 8443) || return 1
+  lan_hostname=$("${compose[@]}" exec -T lan-https printenv LAN_HOSTNAME) || return 1
   ca_file=$(mktemp) || return 1
   "${compose[@]}" exec -T lan-https cat /data/caddy/pki/authorities/local/root.crt > "$ca_file" &&
-    curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 5 \
-    --cacert "$ca_file" \
-    "https://$address/healthz" >/dev/null || status=$?
+    curl --noproxy '*' --fail-early --fail --silent --show-error --retry 5 --retry-all-errors --max-time 5 \
+    --cacert "$ca_file" --resolve "$lan_hostname:8443:${address%:*}" \
+    "https://$address/healthz" "https://$lan_hostname:8443/healthz" >/dev/null || status=$?
   rm -f -- "$ca_file"
   return "$status"
 }

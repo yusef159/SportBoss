@@ -2,7 +2,7 @@
 	default_sni {$LAN_IP}
 }
 
-https://{$LAN_IP}:8443 {
+https://{$LAN_IP}:8443, https://{$LAN_HOSTNAME}:8443 {
 	tls internal
 	reverse_proxy app:8787
 }
