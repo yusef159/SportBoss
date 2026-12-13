@@ -551,7 +551,7 @@ function cancelVoiceCapture() {
   capture.timeout = setTimeout(() => {
     if (voiceCapture !== capture) return;
     voiceCapture = undefined;
-    resumeWorkoutVoice();
+    resumeWorkoutVoice(capture.retryDelay);
   }, 750);
   try { capture.recognition.abort(); } catch { /* Treat an already closed capture as cancelled. */ }
 }
@@ -562,15 +562,15 @@ function stopWorkoutVoice(message = '') {
   stopVoiceFeedback();
   updateVoiceStatus(message);
 }
-function resumeWorkoutVoice() {
-  if (voiceCapture || busy || restAlarm.playing || document.hidden) return;
+function resumeWorkoutVoice(delay = 250) {
+  if (voiceCapture || busy || restAlarm.playing || document.hidden || dialog.open || view !== 'home') return;
   if (voiceFeedback) {
     if (!voiceFeedback.utterance) playVoiceFeedback(voiceFeedback);
     return;
   }
   if (!voiceWorkout) return;
   clearTimeout(voiceRestart);
-  voiceRestart = setTimeout(startVoiceCapture, 250);
+  voiceRestart = setTimeout(startVoiceCapture, delay);
 }
 function confirmWorkoutCommand(message) {
   notify(message);
@@ -644,20 +644,19 @@ function applyWorkoutCommand(transcript, workout) {
 function startVoiceCapture() {
   const workout = data?.pending;
   if (!voiceWorkout || voiceCapture || voiceFeedback || busy || restAlarm.playing ||
-      workout?.id !== voiceWorkout || document.hidden || dialog.open) return;
+      !workout?.started || workout.id !== voiceWorkout || document.hidden || dialog.open || view !== 'home') return;
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   try {
     const recognition = new Recognition();
     const capture = { recognition, cancelled: false };
     voiceCapture = capture;
     const setKey = activeKey;
-    let startedAt;
+    let started = false;
     let heard = false;
-    const hadListeningTime = () => startedAt !== undefined && performance.now() - startedAt >= 1500;
     recognition.lang = 'en-US';
     recognition.onstart = () => {
       if (capture.cancelled) return;
-      startedAt = performance.now();
+      started = true;
       updateVoiceStatus('');
     };
     recognition.onresult = event => {
@@ -669,7 +668,12 @@ function startVoiceCapture() {
       }
     };
     recognition.onerror = event => {
-      if (capture.cancelled || (event.error === 'no-speech' && hadListeningTime())) return;
+      if (capture.cancelled) return;
+      if (['no-speech', 'aborted', 'network'].includes(event.error)) {
+        capture.retryDelay = 1000;
+        cancelVoiceCapture();
+        return;
+      }
       const denied = ['not-allowed', 'service-not-allowed'].includes(event.error);
       stopWorkoutVoice(denied ? 'Allow microphone and speech recognition access, then tap the mic again.' :
         'Voice recognition stopped. Tap the mic to try again.');
@@ -678,13 +682,16 @@ function startVoiceCapture() {
       if (voiceCapture !== capture) return;
       clearTimeout(capture.timeout);
       voiceCapture = undefined;
-      if (!capture.cancelled && !heard && !hadListeningTime()) {
+      if (!capture.cancelled && !heard && !started) {
         stopWorkoutVoice('Voice recognition could not start. Tap the mic to try again.');
-      } else resumeWorkoutVoice();
+      } else resumeWorkoutVoice(capture.retryDelay);
     };
     recognition.start();
     if (voiceCapture === capture && !capture.cancelled) {
-      capture.timeout = setTimeout(() => stopWorkoutVoice('Voice recognition timed out. Tap the mic to try again.'), 30000);
+      capture.timeout = setTimeout(() => {
+        if (started) cancelVoiceCapture();
+        else stopWorkoutVoice('Voice recognition could not start. Tap the mic to try again.');
+      }, 30000);
     }
   } catch {
     voiceCapture = undefined;
@@ -1139,7 +1146,7 @@ function recapPanel(result) {
     }).join('');
 }
 function showDialog(name, content, className = '') {
-  if (voiceWorkout || voiceFeedback) stopWorkoutVoice();
+  cancelVoiceCapture();
   dialog.className = className;
   dialog.innerHTML = '<div class="dialog-head"><h2 id="dialog-title">' + name +
     '</h2><button type="button" class="button icon-only subtle" data-action="close" aria-label="Close">' + icon('close') +
@@ -1154,9 +1161,9 @@ function showWorkoutDay(day) {
 }
 function render() {
   clearInterval(timer);
-  if (view !== 'home' || recap || !data?.pending?.started || (voiceWorkout && voiceWorkout !== data.pending.id)) {
+  if (recap || !data?.pending?.started || (voiceWorkout && voiceWorkout !== data.pending.id)) {
     stopWorkoutVoice();
-  }
+  } else if (view !== 'home') cancelVoiceCapture();
   nav();
   if (!data) return;
   restAlarm.schedule(data.pending?.rest_until ?? null);
@@ -1173,6 +1180,7 @@ function render() {
   } else if (data.pending) app.innerHTML = preview(data.pending);
   else app.innerHTML = home(document.querySelector('#badge-collection')?.open);
   if (view === 'progress' || view === 'library') void loadStrength();
+  resumeWorkoutVoice();
 }
 async function loadStrength() {
   if (strengthData || strengthRequest || strengthError) return;
@@ -1463,14 +1471,21 @@ async function runWorkoutAction(control, workout, fromVoice = false) {
     control.removeAttribute('aria-busy');
   }
 }
+dialog.addEventListener('close', () => resumeWorkoutVoice());
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) stopWorkoutVoice();
-  else restAlarm.recover();
+  if (document.hidden) cancelVoiceCapture();
+  else {
+    restAlarm.recover();
+    resumeWorkoutVoice();
+  }
 });
 window.addEventListener('pageshow', event => {
-  if (event.persisted && !document.hidden) restAlarm.recover();
+  if (event.persisted && !document.hidden) {
+    restAlarm.recover();
+    resumeWorkoutVoice();
+  }
 });
-window.addEventListener('pagehide', () => stopWorkoutVoice());
+window.addEventListener('pagehide', () => cancelVoiceCapture());
 app.addEventListener('click', selectStrengthDate);
 app.addEventListener('pointermove', event => {
   if (event.pointerType === 'mouse') selectStrengthDate(event);

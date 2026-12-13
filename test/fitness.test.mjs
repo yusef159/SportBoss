@@ -790,7 +790,7 @@ test('duration settings reach the workout preview and swaps keep the scheduled s
   assert.equal(afterSwap.pending.plan[0].reps, first.reps);
 });
 
-test('set prefill remembers weight and reps for the same exercise even with an adjusted target', async t => {
+test('set prefill uses exercise history first and then the latest set in the current workout', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'sportboss-weight-'));
   const db = openDatabase(directory);
   const exercise = 'flat-dumbbell-bench-press';
@@ -803,7 +803,7 @@ test('set prefill remembers weight and reps for the same exercise even with an a
   insertSet.run(recent, 0, exercise, 0, 11);
   insertSet.run(recent, 1, exercise, 7.5, 9);
   insertSet.run(recent, 2, exercise, 10.5, 8);
-  const adjusted = JSON.stringify([{ id: exercise, sets: 2, reps: 7 }]);
+  const adjusted = JSON.stringify([{ id: exercise, sets: 3, reps: 7 }]);
   const id = insertWorkout.run(adjusted, null, null).lastInsertRowid;
   assert.deepEqual(describeWorkout(db, { id, plan: JSON.parse(plan) }).prefill, { kg: 10.5, reps: 11 });
   db.close();
@@ -813,9 +813,13 @@ test('set prefill remembers weight and reps for the same exercise even with an a
   assert.equal(startStatus, 200);
   assert.equal(started.pending.next.reps, 7);
   assert.deepEqual(started.pending.prefill, { kg: 10.5, reps: 11 });
-  const [setStatus, updated] = await server.request('/api/set', { id, ordinal: 0, kg: 11.5, reps: 10 });
+  const [setStatus, updated] = await server.request('/api/set', { id, ordinal: 0, kg: 11.5, reps: 20 });
   assert.equal(setStatus, 200);
-  assert.deepEqual(updated.pending.prefill, { kg: 11.5, reps: 9 });
+  assert.deepEqual(updated.pending.prefill, { kg: 11.5, reps: 20 });
+  assert.equal((await server.request('/api/skip-rest', { id, until: updated.pending.rest_until }))[0], 200);
+  const [secondStatus, second] = await server.request('/api/set', { id, ordinal: 1, kg: 12, reps: 16 });
+  assert.equal(secondStatus, 200);
+  assert.deepEqual(second.pending.prefill, { kg: 12, reps: 16 });
 });
 
 test('workout API persists preview, sets, rest, history, and metrics across restart', { timeout: 15000 }, async t => {
