@@ -1,5 +1,5 @@
 import { createRestAlarm } from './rest-alarm.js';
-import { parseWorkoutCommand } from './workout-voice.js';
+import { parseWorkoutCommand, workoutSetCue } from './workout-voice.js';
 
 const icons = {
   home: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
@@ -575,6 +575,7 @@ function resumeWorkoutVoice(delay = 250) {
 function confirmWorkoutCommand(message) {
   notify(message);
   if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
+  stopVoiceFeedback();
   voiceFeedback = { message };
   cancelVoiceCapture();
   resumeWorkoutVoice();
@@ -1249,6 +1250,8 @@ document.addEventListener('click', async event => {
       primer.volume = 0;
       window.speechSynthesis.speak(primer);
     } catch { /* Voice commands can still run without speech playback. */ }
+    const cue = workoutSetCue(workout.next);
+    if (cue) confirmWorkoutCommand(cue);
     startVoiceCapture();
     return;
   }
@@ -1405,14 +1408,22 @@ async function runWorkoutAction(control, workout, fromVoice = false) {
       }
       const set = { id, ordinal: workout.sets.length, ...activeValues };
       const result = await api('set', set);
-      const confirm = fromVoice && voiceWorkout === id && !document.hidden;
+      const voiceEnabled = voiceWorkout === id;
       applyMutation(result);
-      if (confirm) {
+      const feedback = [];
+      if (fromVoice && voiceEnabled && !document.hidden) {
         const { timed } = exercises.get(workout.next.id);
         const amount = spokenQuantity(set.reps, timed ? 'second' : 'rep');
         const weight = set.kg ? ' at ' + spokenQuantity(set.kg, 'kilogram') : '';
-        confirmWorkoutCommand('Set saved. ' + amount + weight + '.' + (recap ? ' Workout complete.' : ''));
+        feedback.push('Set saved. ' + amount + weight + '.' + (recap ? ' Workout complete.' : ''));
       }
+      const next = data.pending?.next;
+      if (voiceEnabled && data.pending?.id === id && next) {
+        const nextExercise = next.set === 1 ? exercises.get(next.id) : undefined;
+        const cue = workoutSetCue(next, nextExercise);
+        if (cue) feedback.push(cue);
+      }
+      if (feedback.length) confirmWorkoutCommand(feedback.join(' '));
       if (!data.weeklyGoalReached && !data.newBadges?.length && workout.next.set === workout.next.sets) {
         showExerciseComplete(workout.next.id);
       }

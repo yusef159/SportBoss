@@ -60,3 +60,10 @@ export function parseWorkoutCommand(transcript) {
   }
   return command;
 }
+
+export function workoutSetCue(next, exercise) {
+  const cues = [];
+  if (exercise) cues.push('Next exercise: ' + exercise.name + '. Target muscle group: ' + exercise.muscle + '.');
+  if (next.set === next.sets) cues.push('This is your last set for this exercise.');
+  return cues.join(' ');
+}
