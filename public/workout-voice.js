@@ -13,10 +13,13 @@ const quantities = [
   ['kg', 'weight', '(?:kg|kgs|kilos?|kilograms?)'],
   ['reps', '(?:reps|repetitions)', '(?:reps?|repetitions?)'],
   ['seconds', 'duration', '(?:seconds?|secs?)'],
-].map(([key, name, unit]) => ({
-  key,
-  pattern: new RegExp(`^(?:(?:set (?:the )?)?${name} (?:to )?${amount}(?: ?${unit})?|${amount} ?${unit})(?= |$)`),
-}));
+].map(([key, name, unit]) => {
+  const edit = key === 'reps' ? '(?:set|change)' : 'set';
+  return {
+    key,
+    pattern: new RegExp(`^(?:(?:${edit} (?:the )?)?${name} (?:to )?${amount}(?: ?${unit})?|${amount} ?${unit})(?= |$)`),
+  };
+});
 
 function readAmount(value) {
   if (halfOnly.test(value)) return .5;
@@ -38,7 +41,7 @@ export function parseWorkoutCommand(transcript) {
   let phrase = transcript.toLowerCase().trim().replace(/(?<=[a-z])-(?=[a-z])/g, ' ')
     .replace(/,(?=\s|[a-z])/g, ' ').replace(/[.!?]$/, '').replace(/\s+/g, ' ').trim()
     .replace(/\bhalf a (?=kilos?\b|kilograms?\b)/g, 'half ');
-  const completion = /^(?:complete|finish|end|log) (?:the )?set(?: |$)/.exec(phrase);
+  const completion = /^(?:(?:complete|completed|finish|end|log) (?:(?:the|this) )?set|set complete)(?: |$)/.exec(phrase);
   const command = { complete: Boolean(completion) };
   if (completion) {
     phrase = phrase.slice(completion[0].length).replace(/^with /, '');
@@ -59,6 +62,17 @@ export function parseWorkoutCommand(transcript) {
     if (!matched) return null;
   }
   return command;
+}
+
+export function resolveWorkoutCommand([transcript = '', ...alternatives], timed) {
+  const primary = parseWorkoutCommand(transcript);
+  if (primary || timed) return primary;
+  for (const alternative of alternatives) {
+    const command = parseWorkoutCommand(alternative);
+    if (command && !command.complete && command.kg === undefined &&
+        Number.isInteger(command.reps) && command.reps >= 1 && command.reps <= 100) return command;
+  }
+  return null;
 }
 
 export function workoutSetCue(next, exercise) {

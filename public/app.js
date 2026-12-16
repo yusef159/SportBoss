@@ -1,5 +1,5 @@
 import { createRestAlarm } from './rest-alarm.js';
-import { parseWorkoutCommand, workoutSetCue } from './workout-voice.js';
+import { resolveWorkoutCommand, workoutSetCue } from './workout-voice.js';
 
 const icons = {
   home: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
@@ -610,10 +610,15 @@ function stopVoiceFeedback() {
   window.speechSynthesis.cancel();
 }
 const spokenQuantity = (value, unit) => value + ' ' + unit + (value === 1 ? '' : 's');
-function applyWorkoutCommand(transcript, workout) {
-  const command = parseWorkoutCommand(transcript);
-  if (!command) return notify('Try “complete set,” “eight reps,” or “20 kilos.”');
+function applyWorkoutCommand(transcripts, workout) {
   const exercise = exercises.get(workout.next.id);
+  const command = resolveWorkoutCommand(transcripts, exercise.timed);
+  if (!command) {
+    const transcript = transcripts[0]?.trim() || '';
+    const heard = transcript.length > 150 ? transcript.slice(0, 150) + '…' : transcript;
+    const examples = exercise.timed ? '“complete set” or “30 seconds”' : '“complete set” or “eight reps”';
+    return notify((heard ? 'Heard “' + heard + '”. ' : '') + 'Try ' + examples + '.');
+  }
   const complete = app.querySelector('[data-action="complete"]');
   if (command.complete && (complete.disabled || workout.rest_until > Date.now())) {
     return notify('Finish or skip the rest timer first.');
@@ -655,6 +660,7 @@ function startVoiceCapture() {
     let started = false;
     let heard = false;
     recognition.lang = 'en-US';
+    recognition.maxAlternatives = 3;
     recognition.onstart = () => {
       if (capture.cancelled) return;
       started = true;
@@ -665,7 +671,7 @@ function startVoiceCapture() {
       if (capture.cancelled || heard || !result?.isFinal) return;
       heard = true;
       if (!busy && !document.hidden && !dialog.open && setKey === activeKey && view === 'home') {
-        applyWorkoutCommand(result[0].transcript, data.pending);
+        applyWorkoutCommand(Array.from(result, alternative => alternative.transcript), data.pending);
       }
     };
     recognition.onerror = event => {

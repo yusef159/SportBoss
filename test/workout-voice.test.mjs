@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseWorkoutCommand } from '../public/workout-voice.js';
+import { parseWorkoutCommand, resolveWorkoutCommand } from '../public/workout-voice.js';
 
 test('voice commands log a set or update its weight, reps, or duration', () => {
   assert.deepEqual(parseWorkoutCommand('End the set.'), { complete: true });
@@ -20,6 +20,30 @@ test('ambiguous or incomplete speech cannot log a set', () => {
     'Complete set 8 reps and 9 reps', 'Complete set 10 reps and 30 seconds',
     'Complete set at -5 kg', 'Complete set with 45 pounds', 'Complete set 8 reps and',
   ]) assert.equal(parseWorkoutCommand(speech), null, speech);
+});
+
+test('natural completion and rep phrases preserve the difference between editing and saving', () => {
+  for (const speech of ['Complete set', 'Completed set', 'Set complete', 'Finish the set', 'Log this set']) {
+    assert.deepEqual(parseWorkoutCommand(speech), { complete: true }, speech);
+  }
+  for (const speech of ['Eight reps', 'Reps eight', 'Set reps to eight', 'Change reps to eight']) {
+    assert.deepEqual(parseWorkoutCommand(speech), { complete: false, reps: 8 }, speech);
+  }
+  for (const speech of ['Complete set with eight reps', 'Log this set with eight reps']) {
+    assert.deepEqual(parseWorkoutCommand(speech), { complete: true, reps: 8 }, speech);
+  }
+  assert.equal(parseWorkoutCommand('Set complete or eight reps'), null);
+});
+
+test('alternate transcriptions can only supply valid standalone rep edits', () => {
+  assert.deepEqual(resolveWorkoutCommand(['eight wraps', 'eight reps'], false), { complete: false, reps: 8 });
+  assert.deepEqual(resolveWorkoutCommand(['20 kilos', 'eight reps'], false), { complete: false, kg: 20 });
+  assert.deepEqual(resolveWorkoutCommand(['completed set', 'eight reps'], false), { complete: true });
+  assert.equal(resolveWorkoutCommand(['eight wraps', 'eight reps'], true), null);
+  for (const alternative of ['completed set', 'complete set with eight reps', '20 kilos', 'eight reps at 20 kilos',
+    '101 reps', 'zero reps', 'eight and a half reps']) {
+    assert.equal(resolveWorkoutCommand(['unmatched speech', alternative], false), null, alternative);
+  }
 });
 
 test('voice weight commands recognize decimal and spoken halves', () => {
