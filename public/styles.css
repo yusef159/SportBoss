@@ -631,3 +631,34 @@ select { border: 1px solid var(--edge); background: var(--panel); min-height: 46
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0s !important; }
 }
+
+.warmup-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 18px;
+}
+.warmup-preview h2, .warmup-preview p { margin: 0; }
+.warmup-preview p, .warmup-row p { color: var(--muted); }
+.warmup-list { margin: 0; padding: 0; list-style: none; }
+.warmup-row {
+  display: grid;
+  grid-template-columns: minmax(94px, 26%) 1fr;
+  align-items: center;
+  gap: clamp(12px, 3vw, 24px);
+  padding: 14px 0;
+  border-top: 1px solid var(--edge);
+}
+.warmup-row .warmup-photo { width: 100%; height: auto; aspect-ratio: 4 / 3; }
+.warmup-row h3 { margin: 5px 0; }
+.warmup-row p { margin: 4px 0; }
+.warmup-row .warmup-dose, .warmup-card .warmup-dose { color: inherit; font-weight: 700; }
+.warmup-demo { display: inline-block; margin-top: 6px; }
+@media (min-width: 1040px) {
+  .filters { grid-template-columns: minmax(180px, 1fr) repeat(5, auto); }
+}
+.warmup-reference { display: block; opacity: .7; }
+.warmup-card .photo img, .warmup-row .photo img { object-fit: contain; }

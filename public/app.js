@@ -81,7 +81,7 @@ let workoutPopupTimer;
 let selectedKind;
 let consistencyRange = 'weekly';
 let selectedMonth;
-let filters = { search: '', equipment: '', region: '', routine: '', sort: '' };
+let filters = { search: '', exerciseMode: '', equipment: '', region: '', routine: '', sort: '' };
 let activeValues = { kg: 0, reps: 10 };
 let activeKey;
 let voiceWorkout;
@@ -172,7 +172,9 @@ function button(label, action, symbol, className = 'primary', attributes = '') {
     (symbol ? icon(symbol, 19) : '') + '<span>' + label + '</span></button>';
 }
 function exerciseImage(exercise, { className = '', lazy = false } = {}) {
-  return '<img class="' + className + '" src="' + safe(exercise.image) + '?v=2" alt="' + safe(exercise.name) +
+  const description = exercise.referenceImage ? 'Anatomy reference for ' + exercise.name : exercise.name;
+  const version = exercise.warmup ? 4 : 2;
+  return '<img class="' + className + '" src="' + safe(exercise.image) + '?v=' + version + '" alt="' + safe(description) +
     '"' + (lazy ? ' loading="lazy"' : '') + ' decoding="async">';
 }
 function photo(exercise, { className: cls = '', expandable = true, lazy = true } = {}) {
@@ -385,9 +387,14 @@ function planReview(workout) {
       '<div class="review-table"><table><thead><tr><th scope="col">Plan</th><th scope="col">Balance</th>' +
       '<th scope="col">Equipment</th></tr></thead><tbody>' + scores + '</tbody></table></div>' : '') + '</details>';
 }
+function workoutNeedsSwap(workout) {
+  const excluded = new Set(data.settings.excluded);
+  return workout.plan.some(slot => excluded.has(slot.id) || exercises.get(slot.id)?.deleted);
+}
 function preview(workout) {
   const excluded = new Set(data.settings.excluded);
-  const needsSwap = workout.plan.some(slot => excluded.has(slot.id) || exercises.get(slot.id)?.deleted);
+  const needsSwap = workoutNeedsSwap(workout);
+  const warmup = workout.review?.warmup;
   const lines = workout.plan.map((slot, index) => {
     const item = exercises.get(slot.id);
     return '<div class="exercise-row">' + photo(item) + '<div class="row-copy"><strong>' + (index + 1) + '. ' + safe(item.name) +
@@ -398,10 +405,39 @@ function preview(workout) {
       button('Swap', 'swaps', 'swap', 'secondary compact', 'data-index="' + index + '"') + '</div>';
   }).join('');
   return title(labels[workout.kind], 'Work through the exercises in order. You can swap exercises before starting.') +
+    (warmup ? '<section class="panel warmup-preview"><div><h2>Warm-up</h2><p>' + warmup.minutes +
+      ' min budget · ' + warmup.exercises.length + ' movements · About ' + Math.ceil(warmup.seconds / 60) +
+      ' min planned</p></div>' + button('Start warm-up', 'open-warmup', 'play', 'primary', needsSwap ? 'disabled' : '') + '</section>' : '') +
     '<section class="panel session-panel"><div class="session-header"><div><h2>Workout plan</h2><p>' + workout.plan.length +
     ' exercises · ' + workout.totalSets + ' sets · About ' + workout.estimatedMinutes + ' min</p><p>' + sourceText(workout) + '</p></div>' +
     button('Discard', 'discard-preview', null, 'subtle compact') + '</div><div class="exercise-list">' + lines +
     '</div>' + planReview(workout) + (needsSwap ? '<p class="hint">Swap or restore unavailable exercises before starting.</p>' : '') +
+    '<footer>' + button(warmup ? 'Skip warm-up' : 'Start workout', 'start', warmup ? null : 'play',
+      warmup ? 'secondary' : 'primary', needsSwap ? 'disabled' : '') + '</footer></section>';
+}
+function warmupGuide(item, amount, seconds) {
+  const quantity = amount === undefined ? item.prescription :
+    amount + (item.timed ? ' sec' : ' reps') + (item.perUnit ? ' per ' + item.perUnit : '');
+  const estimate = seconds && (!item.timed || item.perUnit) ? ' · about ' + minutesSeconds(seconds) : '';
+  return '<p class="warmup-dose">' + safe(quantity + estimate) + (item.support ? ' · ' + safe(item.support) : '') + '</p>' +
+    '<p>' + safe(item.instruction) + '</p>' +
+    (item.referenceImage ? '<small class="warmup-reference">Anatomy reference</small>' : '') +
+    (item.video ? '<a class="warmup-demo" href="' + safe(item.video.url) + '" target="_blank" rel="noopener noreferrer">Two-position demo' +
+      (item.video.seconds ? ' · ' + minutesSeconds(item.video.seconds) : '') + '</a>' : '');
+}
+function warmupPage(workout) {
+  const warmup = workout.review.warmup;
+  const needsSwap = workoutNeedsSwap(workout);
+  return title(labels[workout.kind] + ' warm-up', 'Move at an easy pace. Start the workout whenever you’re ready.',
+    button('Back to plan', 'close-warmup', null, 'secondary')) +
+    '<section class="panel session-panel warmup-session"><div class="session-header"><div><h2>Your warm-up</h2><p>' +
+    warmup.exercises.length + ' movements · ' + minutesSeconds(warmup.seconds) + ' estimated · ' +
+    warmup.minutes + ' min budget</p></div></div><ol class="warmup-list">' + warmup.exercises.map(({ id, amount, seconds }) => {
+      const item = exercises.get(id);
+      return '<li class="warmup-row">' + photo(item, { className: 'warmup-photo', lazy: false }) +
+        '<div><span class="tag">' + safe(item.muscle) + '</span><h3>' + safe(item.name) + '</h3>' +
+        warmupGuide(item, amount, seconds) + '</div></li>';
+    }).join('') + '</ol>' + (needsSwap ? '<p class="hint">Return to the plan to swap unavailable exercises.</p>' : '') +
     '<footer>' + button('Start workout', 'start', 'play', 'primary', needsSwap ? 'disabled' : '') + '</footer></section>';
 }
 function minutesSeconds(totalSeconds) {
@@ -713,6 +749,7 @@ function libraryGrid() {
   const query = filters.search.trim().toLowerCase();
   const items = library.filter(item => {
     if (Boolean(item.deleted) !== (filters.routine === 'deleted')) return false;
+    if (filters.exerciseMode && Boolean(item.warmup) !== (filters.exerciseMode === 'warmup')) return false;
     const searchable = [item.name, item.muscle, item.pattern, ...item.gear].join(' ').toLowerCase();
     return (!query || searchable.includes(query)) && (!filters.equipment || item.gear.includes(filters.equipment)) &&
       (!filters.region || item.region === filters.region) &&
@@ -730,11 +767,12 @@ function libraryGrid() {
     items.map(item => {
       const omitted = excluded.has(item.id);
       const label = omitted ? 'Restore' : 'Exclude';
-      return '<article class="panel library-card">' + photo(item) + '<div class="library-card-body"><span class="tag">' +
+      return '<article class="panel library-card' + (item.warmup ? ' warmup-card' : '') + '">' + photo(item) + '<div class="library-card-body"><span class="tag">' +
         safe(item.muscle) + '</span><h2>' +
-        safe(item.name) + '</h2><p>' + safe(item.pattern) + ' · ' + safe(item.gear.join(' + ')) + '</p>' +
+        safe(item.name) + '</h2>' + (item.warmup ? warmupGuide(item) :
+          '<p>' + safe(item.pattern) + ' · ' + safe(item.gear.join(' + ')) + '</p>') +
         (covered.has(item.id) ? '<small class="covered">' + icon('check', 14) + ' Completed this cycle</small>' : '') +
-        exerciseStrength(cards?.[item.id]) + '<div class="library-card-actions">' +
+        (item.warmup ? '' : exerciseStrength(cards?.[item.id])) + '<div class="library-card-actions">' +
         (item.deleted ? button('Restore', 'restore-exercise', 'plus', 'secondary compact',
           'data-id="' + safe(item.id) + '" aria-label="Restore ' + safe(item.name) + ' to library"') :
           button(label + (omitted ? '<small class="routine-status">Excluded</small>' : ''),
@@ -752,8 +790,10 @@ function libraryPage() {
     button('Add exercise', 'add-exercise', 'plus')) +
     '<div class="filters"><label class="search-field">' + icon('search') +
     '<input id="search" type="search" aria-label="Search exercises" placeholder="Search exercises" value="' + safe(filters.search) + '"></label>' +
+    '<select id="exerciseMode" aria-label="Exercise type">' + option('', 'All exercise types', filters.exerciseMode) +
+    option('workout', 'Working exercises', filters.exerciseMode) + option('warmup', 'Warm-up', filters.exerciseMode) + '</select>' +
     '<select id="region" aria-label="Body region">' + option('', 'All body regions', filters.region) +
-    ['upper','lower','core'].map(region => option(region, labels[region] || 'Core', filters.region)).join('') + '</select>' +
+    ['upper','lower','full','core'].map(region => option(region, labels[region] || 'Core', filters.region)).join('') + '</select>' +
     '<select id="equipment" aria-label="Equipment">' + option('', 'All equipment', filters.equipment) +
     gearOptions.map(gear => option(gear, gear, filters.equipment)).join('') + '</select><select id="routine" aria-label="Workout inclusion">' +
     option('', 'All routine statuses', filters.routine) + option('included', 'Included', filters.routine) +
@@ -1096,7 +1136,7 @@ function settingsSelect(label, name, symbol, options) {
     icon(symbol, 18) + '<select name="' + name + '">' + options + '</select>' + icon('chevron', 16) + '</span></label>';
 }
 function settingsPage() {
-  const { split, gear, goal, rest, duration } = data.settings;
+  const { split, gear, goal, rest, duration, warmupMinutes } = data.settings;
   const splitChoices = [
     ['alternate', 'Upper / Lower', 'Alternate upper and lower body', 'rotate'],
     ['full', 'Full Body', 'Train your whole body each session', 'full'],
@@ -1121,8 +1161,11 @@ function settingsPage() {
   const goalOptions = Array.from({ length: 7 }, (_, i) => option(i + 1, i + 1 + (i ? ' workouts' : ' workout'), goal)).join('');
   const restOptions = [...new Set([15,30,45,60,75,90,120,150,180,rest])].sort((a,b) => a-b)
     .map(sec => option(sec, sec + ' seconds', rest)).join('');
+  const warmupOptions = data.warmupMinutesOptions.map(minutes => option(minutes, minutes ? minutes + ' min' : 'Off', warmupMinutes)).join('');
   const session = '<div class="settings-numbers">' + settingsSelect('Weekly workout goal', 'goal', 'calendar', goalOptions) +
-    settingsSelect('Rest between sets', 'rest', 'clock', restOptions) + '</div>';
+    settingsSelect('Rest between sets', 'rest', 'clock', restOptions) +
+    settingsSelect('Warm-up duration', 'warmupMinutes', 'clock', warmupOptions) + '</div>' +
+    '<p class="hint settings-hint">The warm-up is added before your workout. You can skip it on any session.</p>';
   const dataControls = '<div class="settings-data">' + settingsSection('Training data', 'rotate',
     '<p class="hint">Clear your workout history, current workout, and training preferences.</p>' +
     button('Reset data', 'confirm-reset-data', null, 'secondary')) + '</div>';
@@ -1184,7 +1227,8 @@ function render() {
   } else if (data.pending?.started) {
     app.innerHTML = training(data.pending);
     wireTraining();
-  } else if (data.pending) app.innerHTML = preview(data.pending);
+  } else if (data.pending?.review?.warmupOpen && data.pending.review.warmup) app.innerHTML = warmupPage(data.pending);
+  else if (data.pending) app.innerHTML = preview(data.pending);
   else app.innerHTML = home(document.querySelector('#badge-collection')?.open);
   if (view === 'progress' || view === 'library') void loadStrength();
   resumeWorkoutVoice();
@@ -1377,6 +1421,13 @@ async function runWorkoutAction(control, workout, fromVoice = false) {
       await mutation('start', { id });
       window.scrollTo(0, 0);
     }
+    if (action === 'open-warmup' || action === 'close-warmup') {
+      await mutation('warmup', { id, open: action === 'open-warmup' });
+      window.scrollTo(0, 0);
+      const heading = app.querySelector('h1');
+      heading?.setAttribute('tabindex', '-1');
+      heading?.focus({ preventScroll: true });
+    }
     if (action === 'discard') { await mutation('discard', { id }); dialog.close(); }
     if (action === 'delete-workout') {
       dialog.querySelector('#delete-workout-error').hidden = true;
@@ -1523,7 +1574,7 @@ document.addEventListener('input', event => {
 });
 document.addEventListener('change', event => {
   const { id, value } = event.target;
-  if (['equipment', 'region', 'routine', 'sort'].includes(id)) {
+  if (['exerciseMode', 'equipment', 'region', 'routine', 'sort'].includes(id)) {
     filters[id] = value;
     document.querySelector('#library-results').innerHTML = libraryGrid();
   }
@@ -1540,6 +1591,7 @@ document.addEventListener('submit', async event => {
     await mutation('settings', {
       split: form.get('split'), gear: ['Bodyweight', ...form.getAll('gear')],
       goal: Number(form.get('goal')), rest: Number(form.get('rest')), duration: Number(form.get('duration')),
+      warmupMinutes: Number(form.get('warmupMinutes')),
     });
     selectedKind = undefined;
     if (!data.weeklyGoalReached) notify('Training preferences saved.');

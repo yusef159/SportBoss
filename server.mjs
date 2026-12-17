@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { equipment, exerciseTypes, kinds, swapPrescription } from './lib/catalog.mjs';
 import { newBadges } from './lib/badges.mjs';
 import { candidates, durationOptions, selectPlan, swapOptions } from './lib/planner.mjs';
+import { chooseWarmup, warmupMinutesOptions, warmupOptions } from './lib/warmups.mjs';
 import { exerciseDetails, exerciseJpeg, exerciseLibrary, exerciseName, maxExerciseImageBytes,
   sameExerciseName, saveExercise, setExerciseDeleted } from './lib/exercise-library.mjs';
 import { draftExercise } from './lib/openai-exercises.mjs';
@@ -146,10 +147,11 @@ async function api(db, request, path, typesafeKey, appState) {
     return result;
   }
   if (path === '/api/settings') {
-    const { split, gear, goal, rest, duration } = data;
+    const { split, gear, goal, rest, duration, warmupMinutes } = data;
     if (!['alternate', 'full'].includes(split) || !Array.isArray(gear) || !gear.includes('Bodyweight') ||
         gear.some(item => !equipment.includes(item)) || !isInteger(goal, 1, 7) || !isInteger(rest, 15, 180) ||
-        (duration !== undefined && !durationOptions.includes(duration))) {
+        (duration !== undefined && !durationOptions.includes(duration)) ||
+        (warmupMinutes !== undefined && !warmupMinutesOptions.includes(warmupMinutes))) {
       fail('Check your training preferences.');
     }
     return transaction(db, () => {
@@ -160,7 +162,7 @@ async function api(db, request, path, typesafeKey, appState) {
       }
       const settings = getSettings(db);
       saveSettings(db, { ...settings, split, gear: equipment.filter(item => gear.includes(item)), goal, rest,
-        duration: duration ?? settings.duration });
+        duration: duration ?? settings.duration, warmupMinutes: warmupMinutes ?? settings.warmupMinutes });
       const now = Date.now();
       const before = trainingBadges(db, now);
       const weeklyGoalReached = awardWeeklyGoal(db, goal, now);
@@ -201,16 +203,18 @@ async function api(db, request, path, typesafeKey, appState) {
     let proposals;
     try { proposals = candidates(data.kind, settings.gear, history, settings.excluded, settings, library); }
     catch (error) { fail(error.message, 422); }
-    const { plan, source, review } = await selectPlan(data.kind, settings.gear, proposals, typesafeKey, fetch, library);
+    const { plan, source, review } = await selectPlan(data.kind, settings.gear, proposals, typesafeKey, fetch, library, settings);
     return transaction(db, () => {
       if (appState.resetVersion !== resetVersion) fail('Training data was reset. Generate again.', 409);
       if (pendingWorkout(db)) return overview(db);
       const latestLibrary = exerciseLibrary(db);
-      if (plan.some(item => latestLibrary.byId.get(item.id)?.deleted)) fail('The exercise library changed. Generate again.', 409);
+      if ([...plan, ...(review.warmup?.exercises ?? [])].some(item => latestLibrary.byId.get(item.id)?.deleted)) {
+        fail('The exercise library changed. Generate again.', 409);
+      }
       const current = getSettings(db);
       const latestHistory = completedWorkouts(db);
       if (current.gear.join() !== settings.gear.join() || current.excluded.join() !== settings.excluded.join() ||
-          current.duration !== settings.duration || current.rest !== settings.rest ||
+          current.duration !== settings.duration || current.rest !== settings.rest || current.warmupMinutes !== settings.warmupMinutes ||
           latestHistory.length !== history.length || latestHistory.some((workout, index) => workout.id !== history[index].id)) {
         fail('Training preferences or history changed. Generate again.', 409);
       }
@@ -237,7 +241,19 @@ async function api(db, request, path, typesafeKey, appState) {
       if (!replacement) fail('Select a compatible replacement.');
       workout.plan[data.index] = swapPrescription(workout.plan[data.index], replacement, library.byId);
       db.prepare('UPDATE workouts SET plan=? WHERE id=?').run(JSON.stringify(workout.plan), workout.id);
-      db.prepare('INSERT OR REPLACE INTO workout_reviews VALUES(?, ?)').run(workout.id, JSON.stringify({ ...review, modified: true }));
+      const warmup = chooseWarmup(warmupOptions(workout.kind, workout.plan, review.warmup?.minutes, library, excluded, gear));
+      db.prepare('INSERT OR REPLACE INTO workout_reviews VALUES(?, ?)').run(workout.id, JSON.stringify({ ...review, warmup, modified: true }));
+      return overview(db);
+    });
+  }
+  if (path === '/api/warmup') {
+    return transaction(db, () => {
+      const workout = phaseWorkout(db, data.id, false);
+      const saved = db.prepare('SELECT content FROM workout_reviews WHERE workout=?').get(workout.id);
+      const review = saved ? JSON.parse(saved.content) : null;
+      if (!review?.warmup) fail('This workout has no warm-up.', 409);
+      db.prepare('UPDATE workout_reviews SET content=? WHERE workout=?')
+        .run(JSON.stringify({ ...review, warmupOpen: data.open !== false }), workout.id);
       return overview(db);
     });
   }
@@ -296,7 +312,7 @@ async function api(db, request, path, typesafeKey, appState) {
 const mimeTypes = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.jpg': 'image/jpeg',
-  '.woff2': 'font/woff2', '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.mp4': 'video/mp4',
 };
 export function createApp({ dataDir, username = 'form', password, typesafeKey = '', openaiKey = '',
   openaiTextModel = 'gpt-6-luna', openaiImageModel = 'gpt-image-2.6-flare', openaiImageQuality = 'medium', reminderEnv } = {}) {
@@ -348,7 +364,7 @@ async function serve(db, request, response, credential, typesafeKey, appState) {
       return response.end(request.method === 'HEAD' ? undefined : image);
     }
     const name = path === '/' ? 'index.html' : path.slice(1);
-    if (!/^(?:index\.html|app\.js|rest-alarm\.js|workout-voice\.js|styles\.css|hero\.jpg|sportboss\.svg|[a-z-]+\.woff2|exercises\/[a-z0-9-]+\.jpg)$/.test(name)) fail('Page not found.', 404);
+    if (!/^(?:index\.html|app\.js|rest-alarm\.js|workout-voice\.js|styles\.css|hero\.jpg|sportboss\.svg|[a-z-]+\.woff2|exercises\/[a-z0-9-]+\.jpg|exercises\/warmups\/[a-z0-9_-]+\.(?:jpg|mp4))$/.test(name)) fail('Page not found.', 404);
     const file = join(root, name);
     const info = await stat(file).catch(() => null);
     if (!info?.isFile()) fail('Page not found.', 404);
