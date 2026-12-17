@@ -172,9 +172,8 @@ function button(label, action, symbol, className = 'primary', attributes = '') {
     (symbol ? icon(symbol, 19) : '') + '<span>' + label + '</span></button>';
 }
 function exerciseImage(exercise, { className = '', lazy = false } = {}) {
-  const description = exercise.referenceImage ? 'Anatomy reference for ' + exercise.name : exercise.name;
-  const version = exercise.warmup ? 4 : 2;
-  return '<img class="' + className + '" src="' + safe(exercise.image) + '?v=' + version + '" alt="' + safe(description) +
+  const version = exercise.warmup ? 5 : 2;
+  return '<img class="' + className + '" src="' + safe(exercise.image) + '?v=' + version + '" alt="' + safe(exercise.name) +
     '"' + (lazy ? ' loading="lazy"' : '') + ' decoding="async">';
 }
 function photo(exercise, { className: cls = '', expandable = true, lazy = true } = {}) {
@@ -423,7 +422,6 @@ function warmupGuide(item, amount, seconds) {
   const estimate = seconds && (!item.timed || item.perUnit) ? ' · about ' + minutesSeconds(seconds) : '';
   return '<p class="warmup-dose">' + safe(quantity + estimate) + (item.support ? ' · ' + safe(item.support) : '') + '</p>' +
     '<p>' + safe(item.instruction) + '</p>' +
-    (item.referenceImage ? '<small class="warmup-reference">Anatomy reference</small>' : '') +
     (item.video ? '<a class="warmup-demo" href="' + safe(item.video.url) + '" target="_blank" rel="noopener noreferrer">Two-position demo' +
       (item.video.seconds ? ' · ' + minutesSeconds(item.video.seconds) : '') + '</a>' : '');
 }

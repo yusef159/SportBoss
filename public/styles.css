@@ -652,5 +652,4 @@ select { border: 1px solid var(--edge); background: var(--panel); min-height: 46
 @media (min-width: 1040px) {
   .filters { grid-template-columns: minmax(180px, 1fr) repeat(5, auto); }
 }
-.warmup-reference { display: block; opacity: .7; }
 .warmup-card .photo img, .warmup-row .photo img { object-fit: contain; }

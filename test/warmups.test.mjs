@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { builtInLibrary, eligible } from '../lib/catalog.mjs';
 import { candidates, defaults, selectPlan } from '../lib/planner.mjs';
@@ -12,6 +14,18 @@ test('all supplied warm-up movements are available without entering the working 
   assert.equal(warmupExercises.filter(item => item.region === 'full').length, 18);
   assert.ok(warmupExercises.every(item => item.instruction && item.prescription));
   assert.ok(eligible(defaults.gear, [], builtInLibrary.items).every(item => !item.warmup));
+});
+
+test('each warm-up has a movement illustration that is shared only by the same exercise', () => {
+  const illustratedExercises = new Map();
+  for (const { name, image, referenceImage } of warmupExercises) {
+    assert.match(image, /^\/exercises\/(?:warmups\/)?[a-z0-9_-]+\.jpg$/, name);
+    assert.equal(referenceImage, undefined, name);
+    const bytes = readFileSync(new URL('../public' + image, import.meta.url));
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    assert.equal(illustratedExercises.get(hash) ?? name, name, image);
+    illustratedExercises.set(hash, name);
+  }
 });
 
 test('warm-up options respect duration, repetitions per side, session region, and exclusions', () => {
