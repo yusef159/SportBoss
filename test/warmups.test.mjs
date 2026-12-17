@@ -24,6 +24,8 @@ test('warm-up options respect duration, repetitions per side, session region, an
       assert.ok(options.length);
       for (const { seconds, exercises } of options) {
         const items = exercises.map(({ id }) => builtInLibrary.byId.get(id));
+        assert.ok(items[0].pulseRaiser);
+        assert.ok(exercises[0].seconds >= 30);
         assert.ok(items.every(item => item.warmup && !item.demanding && !excluded.includes(item.id)));
         assert.ok(kind === 'full' || items.every(item => [kind, 'full'].includes(item.region)));
         if (kind === 'full') {
@@ -41,6 +43,15 @@ test('warm-up options respect duration, repetitions per side, session region, an
       }
     }
   }
+});
+
+test('a remaining cardio opener starts the warm-up and no warm-up is suggested if every opener is excluded', () => {
+  const pulseRaisers = warmupExercises.filter(item => item.pulseRaiser).map(item => item.id);
+  const [plan] = candidates('full', defaults.gear, [], [], defaults);
+  const options = warmupOptions('full', plan, 3, builtInLibrary, pulseRaisers.slice(0, -1));
+  assert.ok(options.length);
+  assert.ok(options.every(option => option.exercises[0].id === pulseRaisers.at(-1)));
+  assert.deepEqual(warmupOptions('full', plan, 3, builtInLibrary, pulseRaisers), []);
 });
 
 test('warm-up suggestions distinguish squats from hinges within the same body region', () => {

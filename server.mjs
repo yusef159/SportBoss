@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { equipment, exerciseTypes, kinds, swapPrescription } from './lib/catalog.mjs';
 import { newBadges } from './lib/badges.mjs';
 import { candidates, durationOptions, selectPlan, swapOptions } from './lib/planner.mjs';
-import { chooseWarmup, warmupMinutesOptions, warmupOptions } from './lib/warmups.mjs';
+import { chooseWarmup, warmupBudget, warmupMinutesOptions, warmupOptions } from './lib/warmups.mjs';
 import { exerciseDetails, exerciseJpeg, exerciseLibrary, exerciseName, maxExerciseImageBytes,
   sameExerciseName, saveExercise, setExerciseDeleted } from './lib/exercise-library.mjs';
 import { draftExercise } from './lib/openai-exercises.mjs';
@@ -201,7 +201,8 @@ async function api(db, request, path, typesafeKey, appState) {
     const settings = getSettings(db);
     const history = completedWorkouts(db);
     let proposals;
-    try { proposals = candidates(data.kind, settings.gear, history, settings.excluded, settings, library); }
+    const duration = settings.duration ? settings.duration - warmupBudget(settings, library) : 0;
+    try { proposals = candidates(data.kind, settings.gear, history, settings.excluded, { ...settings, duration }, library); }
     catch (error) { fail(error.message, 422); }
     const { plan, source, review } = await selectPlan(data.kind, settings.gear, proposals, typesafeKey, fetch, library, settings);
     return transaction(db, () => {
@@ -246,14 +247,14 @@ async function api(db, request, path, typesafeKey, appState) {
       return overview(db);
     });
   }
-  if (path === '/api/warmup') {
+  if (path === '/api/complete-warmup') {
     return transaction(db, () => {
-      const workout = phaseWorkout(db, data.id, false);
-      const saved = db.prepare('SELECT content FROM workout_reviews WHERE workout=?').get(workout.id);
-      const review = saved ? JSON.parse(saved.content) : null;
-      if (!review?.warmup) fail('This workout has no warm-up.', 409);
-      db.prepare('UPDATE workout_reviews SET content=? WHERE workout=?')
-        .run(JSON.stringify({ ...review, warmupOpen: data.open !== false }), workout.id);
+      const workout = phaseWorkout(db, data.id, true);
+      const { review } = describeWorkout(db, workout);
+      if (review?.warmupActive) {
+        db.prepare('UPDATE workout_reviews SET content=? WHERE workout=?')
+          .run(JSON.stringify({ ...review, warmupActive: false }), workout.id);
+      }
       return overview(db);
     });
   }
@@ -266,6 +267,13 @@ async function api(db, request, path, typesafeKey, appState) {
         const { byId } = exerciseLibrary(db);
         if (workout.plan.some(item => byId.get(item.id)?.deleted)) fail('Swap or restore deleted exercises before starting.', 409);
         if (workout.plan.some(item => excluded.includes(item.id))) fail('Swap or restore excluded exercises before starting.', 409);
+        if (data.warmup === true) {
+          const { review } = describeWorkout(db, workout);
+          if (review?.warmup) {
+            db.prepare('UPDATE workout_reviews SET content=? WHERE workout=?')
+              .run(JSON.stringify({ ...review, warmupActive: true }), workout.id);
+          }
+        }
         db.prepare('UPDATE workouts SET started=? WHERE id=?').run(Date.now(), workout.id);
       }
       if (path === '/api/skip-rest' && workout.rest_until === data.until) {
@@ -282,6 +290,7 @@ async function api(db, request, path, typesafeKey, appState) {
       if (!workout?.started || !isInteger(ordinal, 0, 100) || typeof kg !== 'number' ||
           !isInteger(kg * 2, 0, 600) || !isInteger(reps, 1, 600)) fail('Check your set details.');
       const detail = describeWorkout(db, workout);
+      if (detail.warmingUp) fail('Complete the warm-up before logging a set.', 409);
       if (ordinal < detail.sets.length) {
         const already = detail.sets[ordinal];
         if (already.kg !== kg || already.reps !== reps) fail('This set has already been recorded.', 409);

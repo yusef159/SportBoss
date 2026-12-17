@@ -780,7 +780,7 @@ test('duration settings reach the workout preview and swaps keep the scheduled s
   await request('/api/settings', { ...defaults, duration: 30, rest: 15 });
   const [, { pending: short }] = await request('/api/generate', { kind: 'upper' });
   assert.equal(short.plan.length, 6);
-  assert.equal(short.estimatedMinutes, estimatedWorkoutMinutes(short.plan, 15));
+  assert.equal(short.estimatedMinutes, estimatedWorkoutMinutes(short.plan, 15, undefined, short.review.warmup.seconds));
   const first = short.plan[0];
   assert.ok(first.reps < 10);
   const firstSwap = { id: short.id, index: 0, from: first.id };
@@ -842,10 +842,23 @@ test('workout API persists preview, sets, rest, history, and metrics across rest
   [ , { pending }] = await request('/api/swap', { id, index: 0, from, exercise: swaps[0].id });
   assert.equal(pending.plan[0].id, swaps[0].id);
   assert.equal(pending.review.modified, true);
-  [ , { pending }] = await request('/api/start', { id });
-  assert.ok(pending.started);
+  [ , { pending }] = await request('/api/start', { id, warmup: true });
+  const sessionStart = pending.started;
+  assert.ok(sessionStart);
+  assert.equal(pending.warmingUp, true);
   const payload = { id, ordinal: 0, kg: byId.get(pending.next.id).gear.includes('Bodyweight') ? 0 : 12.5, reps: 9 };
   const firstExercise = pending.next.id;
+  assert.equal((await request('/api/set', payload))[0], 409);
+  await server.stop();
+  server = await startServer(directory);
+  [ , { pending }] = await request('/api/overview');
+  assert.equal(pending.warmingUp, true);
+  assert.equal(pending.started, sessionStart);
+  [ , { pending }] = await request('/api/complete-warmup', { id });
+  assert.equal(pending.warmingUp, false);
+  assert.equal(pending.started, sessionStart);
+  assert.equal(pending.sets.length, 0);
+  assert.equal(pending.next.id, firstExercise);
   assert.equal((await request('/api/set', payload))[0], 200);
   assert.equal((await request('/api/set', payload))[0], 200);
   assert.equal((await request('/api/set', { ...payload, ordinal: 1 }))[0], 409);
@@ -867,6 +880,8 @@ test('workout API persists preview, sets, rest, history, and metrics across rest
   }
   assert.ok(result.summary.achievements.length);
   assert.equal(result.progress.history.length, 1);
+  assert.equal(result.progress.history[0].started, sessionStart);
+  assert.equal(result.summary.duration, result.summary.finished - sessionStart);
   assert.equal(result.recommendation, builds[0][1].pending.kind === 'upper' ? 'lower' : 'upper');
   const [ , points] = await request('/api/trend/' + firstExercise);
   assert.ok(points.length);

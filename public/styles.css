@@ -632,17 +632,9 @@ select { border: 1px solid var(--edge); background: var(--panel); min-height: 46
   *, *::before, *::after { transition-duration: 0s !important; }
 }
 
-.warmup-preview {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 16px;
-  padding: 18px;
-}
-.warmup-preview h2, .warmup-preview p { margin: 0; }
-.warmup-preview p, .warmup-row p { color: var(--muted); }
+.warmup-session + .session-panel { margin-top: 16px; }
+.workout-start-actions { gap: 10px; }
+.warmup-row p { color: var(--muted); }
 .warmup-list { margin: 0; padding: 0; list-style: none; }
 .warmup-row {
   display: grid;

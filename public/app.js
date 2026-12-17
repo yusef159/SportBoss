@@ -404,16 +404,18 @@ function preview(workout) {
       slot.sets + ' × ' + slot.reps + (item.timed ? ' sec' : '') + '</span>' +
       button('Swap', 'swaps', 'swap', 'secondary compact', 'data-index="' + index + '"') + '</div>';
   }).join('');
-  return title(labels[workout.kind], 'Work through the exercises in order. You can swap exercises before starting.') +
-    (warmup ? '<section class="panel warmup-preview"><div><h2>Warm-up</h2><p>' + warmup.minutes +
-      ' min budget · ' + warmup.exercises.length + ' movements · About ' + Math.ceil(warmup.seconds / 60) +
-      ' min planned</p></div>' + button('Start warm-up', 'open-warmup', 'play', 'primary', needsSwap ? 'disabled' : '') + '</section>' : '') +
+  return title(labels[workout.kind], 'About ' + workout.estimatedMinutes + ' min' +
+    (warmup ? ' including warm-up.' : '.') + ' You can swap working exercises before starting.') +
+    (warmup ? '<section class="panel session-panel warmup-session"><div class="session-header"><div><h2>Warm-up</h2><p>' +
+      warmup.exercises.length + ' movements · ' + minutesSeconds(warmup.seconds) + ' estimated</p></div></div>' +
+      warmupList(warmup, true) + '</section>' : '') +
     '<section class="panel session-panel"><div class="session-header"><div><h2>Workout plan</h2><p>' + workout.plan.length +
-    ' exercises · ' + workout.totalSets + ' sets · About ' + workout.estimatedMinutes + ' min</p><p>' + sourceText(workout) + '</p></div>' +
+    ' working exercises · ' + workout.totalSets + ' sets</p><p>' + sourceText(workout) + '</p></div>' +
     button('Discard', 'discard-preview', null, 'subtle compact') + '</div><div class="exercise-list">' + lines +
     '</div>' + planReview(workout) + (needsSwap ? '<p class="hint">Swap or restore unavailable exercises before starting.</p>' : '') +
-    '<footer>' + button(warmup ? 'Skip warm-up' : 'Start workout', 'start', warmup ? null : 'play',
-      warmup ? 'secondary' : 'primary', needsSwap ? 'disabled' : '') + '</footer></section>';
+    '<footer class="workout-start-actions">' +
+    (warmup ? button('Skip warm-up', 'skip-warmup', null, 'secondary', needsSwap ? 'disabled' : '') : '') +
+    button('Start workout', 'start', 'play', 'primary', needsSwap ? 'disabled' : '') + '</footer></section>';
 }
 function warmupGuide(item, amount, seconds) {
   const quantity = amount === undefined ? item.prescription :
@@ -425,20 +427,23 @@ function warmupGuide(item, amount, seconds) {
     (item.video ? '<a class="warmup-demo" href="' + safe(item.video.url) + '" target="_blank" rel="noopener noreferrer">Two-position demo' +
       (item.video.seconds ? ' · ' + minutesSeconds(item.video.seconds) : '') + '</a>' : '');
 }
+function warmupList(warmup, lazy = false) {
+  return '<ol class="warmup-list">' + warmup.exercises.map(({ id, amount, seconds }) => {
+    const item = exercises.get(id);
+    return '<li class="warmup-row">' + photo(item, { className: 'warmup-photo', lazy }) +
+      '<div><span class="tag">' + safe(item.pulseRaiser ? 'Raise your heart rate' : item.muscle) + '</span><h3>' + safe(item.name) + '</h3>' +
+      warmupGuide(item, amount, seconds) +
+      (item.pulseRaiser ? '<p>Start easy and gradually pick up the pace before moving on.</p>' : '') + '</div></li>';
+  }).join('') + '</ol>';
+}
 function warmupPage(workout) {
   const warmup = workout.review.warmup;
-  const needsSwap = workoutNeedsSwap(workout);
-  return title(labels[workout.kind] + ' warm-up', 'Move at an easy pace. Start the workout whenever you’re ready.',
-    button('Back to plan', 'close-warmup', null, 'secondary')) +
+  return title(labels[workout.kind] + ' warm-up', 'Your session has started. Complete the warm-up at your own pace.',
+    button('End workout', 'discard-active', 'stop', 'end-workout')) +
     '<section class="panel session-panel warmup-session"><div class="session-header"><div><h2>Your warm-up</h2><p>' +
-    warmup.exercises.length + ' movements · ' + minutesSeconds(warmup.seconds) + ' estimated · ' +
-    warmup.minutes + ' min budget</p></div></div><ol class="warmup-list">' + warmup.exercises.map(({ id, amount, seconds }) => {
-      const item = exercises.get(id);
-      return '<li class="warmup-row">' + photo(item, { className: 'warmup-photo', lazy: false }) +
-        '<div><span class="tag">' + safe(item.muscle) + '</span><h3>' + safe(item.name) + '</h3>' +
-        warmupGuide(item, amount, seconds) + '</div></li>';
-    }).join('') + '</ol>' + (needsSwap ? '<p class="hint">Return to the plan to swap unavailable exercises.</p>' : '') +
-    '<footer>' + button('Start workout', 'start', 'play', 'primary', needsSwap ? 'disabled' : '') + '</footer></section>';
+    warmup.exercises.length + ' movements · ' + minutesSeconds(warmup.seconds) + ' estimated</p></div></div>' +
+    warmupList(warmup) +
+    '<footer>' + button('Complete warm-up', 'complete-warmup', 'check', 'primary') + '</footer></section>';
 }
 function minutesSeconds(totalSeconds) {
   return Math.floor(totalSeconds / 60) + ':' + String(totalSeconds % 60).padStart(2, '0');
@@ -1149,7 +1154,7 @@ function settingsPage() {
     '</div></fieldset><fieldset aria-describedby="duration-hint"><legend>Target workout length</legend><div class="settings-durations">' +
     data.durationOptions.map(minutes => '<label class="settings-choice duration-choice"><input type="radio" name="duration" value="' +
       minutes + '"' + (minutes === duration ? ' checked' : '') + '><span>' + (minutes ? minutes + ' min' : 'Auto') + '</span></label>').join('') +
-    '</div><p id="duration-hint" class="hint settings-hint">New Upper and Lower Body workouts keep all required exercises. The target adjusts sets, reps or hold times and can add exercises for longer sessions.</p></fieldset>';
+    '</div><p id="duration-hint" class="hint settings-hint">The target includes your warm-up. Upper and Lower Body workouts keep all required exercises, so the estimate may be longer than the target.</p></fieldset>';
   const equipmentIcons = { Bodyweight: 'full', Dumbbells: 'dumbbell', Bench: 'bench', Cable: 'cable', Machine: 'machine' };
   const equipment = '<div class="gear-options">' + gearOptions.map(item => {
     const alwaysIncluded = item === 'Bodyweight';
@@ -1165,7 +1170,7 @@ function settingsPage() {
   const session = '<div class="settings-numbers">' + settingsSelect('Weekly workout goal', 'goal', 'calendar', goalOptions) +
     settingsSelect('Rest between sets', 'rest', 'clock', restOptions) +
     settingsSelect('Warm-up duration', 'warmupMinutes', 'clock', warmupOptions) + '</div>' +
-    '<p class="hint settings-hint">The warm-up is added before your workout. You can skip it on any session.</p>';
+    '<p class="hint settings-hint">The warm-up counts toward your session duration. You can skip it from the preview.</p>';
   const dataControls = '<div class="settings-data">' + settingsSection('Training data', 'rotate',
     '<p class="hint">Clear your workout history, current workout, and training preferences.</p>' +
     button('Reset data', 'confirm-reset-data', null, 'secondary')) + '</div>';
@@ -1211,7 +1216,7 @@ function showWorkoutDay(day) {
 }
 function render() {
   clearInterval(timer);
-  if (recap || !data?.pending?.started || (voiceWorkout && voiceWorkout !== data.pending.id)) {
+  if (recap || !data?.pending?.started || data.pending.warmingUp || (voiceWorkout && voiceWorkout !== data.pending.id)) {
     stopWorkoutVoice();
   } else if (view !== 'home') cancelVoiceCapture();
   nav();
@@ -1224,11 +1229,11 @@ function render() {
   else if (recap) {
     app.innerHTML = title('Workout complete', labels[recap.kind] + ' session saved.') + '<section class="panel session-panel recap">' +
       recapPanel(recap) + '<footer>' + button('Back to Home', 'clear-recap', 'check') + '</footer></section>';
-  } else if (data.pending?.started) {
+  } else if (data.pending?.warmingUp) app.innerHTML = warmupPage(data.pending);
+  else if (data.pending?.started) {
     app.innerHTML = training(data.pending);
     wireTraining();
-  } else if (data.pending?.review?.warmupOpen && data.pending.review.warmup) app.innerHTML = warmupPage(data.pending);
-  else if (data.pending) app.innerHTML = preview(data.pending);
+  } else if (data.pending) app.innerHTML = preview(data.pending);
   else app.innerHTML = home(document.querySelector('#badge-collection')?.open);
   if (view === 'progress' || view === 'library') void loadStrength();
   resumeWorkoutVoice();
@@ -1275,7 +1280,7 @@ function applyMutation(result) {
 }
 document.addEventListener('click', async event => {
   const control = event.target.closest('[data-action]');
-  if (event.isTrusted && (data?.pending?.started || control?.dataset.action === 'start') &&
+  if (event.isTrusted && (data?.pending?.started || ['start', 'skip-warmup'].includes(control?.dataset.action)) &&
       !['skip-rest', 'discard'].includes(control?.dataset.action)) void restAlarm.unlock();
   if (control?.dataset.action === 'toggle-voice' && voiceWorkout) {
     stopWorkoutVoice();
@@ -1417,12 +1422,9 @@ async function runWorkoutAction(control, workout, fromVoice = false) {
       await mutation('generate', { kind: selectedKind || data.recommendation });
       window.scrollTo(0, 0);
     }
-    if (action === 'start') {
-      await mutation('start', { id });
-      window.scrollTo(0, 0);
-    }
-    if (action === 'open-warmup' || action === 'close-warmup') {
-      await mutation('warmup', { id, open: action === 'open-warmup' });
+    if (['start', 'skip-warmup', 'complete-warmup'].includes(action)) {
+      if (action === 'complete-warmup') await mutation('complete-warmup', { id });
+      else await mutation('start', { id, warmup: action === 'start' });
       window.scrollTo(0, 0);
       const heading = app.querySelector('h1');
       heading?.setAttribute('tabindex', '-1');
