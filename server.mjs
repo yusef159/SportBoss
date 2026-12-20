@@ -322,7 +322,10 @@ const mimeTypes = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.jpg': 'image/jpeg',
   '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.mp4': 'video/mp4',
+  '.png': 'image/png', '.webmanifest': 'application/manifest+json; charset=utf-8',
 };
+// Install metadata and branding can be fetched outside the signed-in tab.
+const installAssets = new Set(['manifest.webmanifest', 'apple-touch-icon.png', 'sportboss-192.png', 'sportboss-512.png']);
 export function createApp({ dataDir, username = 'form', password, typesafeKey = '', openaiKey = '',
   openaiTextModel = 'gpt-6-luna', openaiImageModel = 'gpt-image-2.6-flare', openaiImageQuality = 'medium', reminderEnv } = {}) {
   const db = openDatabase(dataDir);
@@ -351,11 +354,14 @@ export function createApp({ dataDir, username = 'form', password, typesafeKey = 
 async function serve(db, request, response, credential, typesafeKey, appState) {
   try {
     const path = new URL(request.url, 'http://app.invalid').pathname;
+    const name = path === '/' ? 'index.html' : path.slice(1);
+    const readsFile = ['GET', 'HEAD'].includes(request.method);
+    const isInstallAsset = installAssets.has(name);
     if (path === '/healthz' && request.method === 'GET') {
       db.prepare('SELECT 1 FROM workouts LIMIT 1').get();
       return json(response, 200, { ok: true });
     }
-    if (credential && !timingSafeEqual(credential, digest(request.headers.authorization || ''))) {
+    if (credential && !(readsFile && isInstallAsset) && !timingSafeEqual(credential, digest(request.headers.authorization || ''))) {
       return json(response, 401, { error: 'Sign in to SportBoss.' }, { 'WWW-Authenticate': 'Basic realm="SportBoss", charset="UTF-8"' });
     }
     if (path.startsWith('/api/')) {
@@ -363,7 +369,7 @@ async function serve(db, request, response, credential, typesafeKey, appState) {
       if (result.settings) result.aiConfigured = Boolean(typesafeKey);
       return json(response, 200, result);
     }
-    if (!['GET', 'HEAD'].includes(request.method)) fail('Method not allowed.', 405);
+    if (!readsFile) fail('Method not allowed.', 405);
     const exercisePhoto = /^\/exercise-images\/(custom-[a-f0-9-]{36})\.jpg$/.exec(path);
     if (exercisePhoto) {
       const image = db.prepare('SELECT image FROM library_exercises WHERE id=?').get(exercisePhoto[1])?.image;
@@ -372,8 +378,7 @@ async function serve(db, request, response, credential, typesafeKey, appState) {
         'Cache-Control': 'private, max-age=86400' });
       return response.end(request.method === 'HEAD' ? undefined : image);
     }
-    const name = path === '/' ? 'index.html' : path.slice(1);
-    if (!/^(?:index\.html|app\.js|rest-alarm\.js|workout-voice\.js|styles\.css|hero\.jpg|sportboss\.svg|[a-z-]+\.woff2|exercises\/[a-z0-9-]+\.jpg|exercises\/warmups\/[a-z0-9_-]+\.(?:jpg|mp4))$/.test(name)) fail('Page not found.', 404);
+    if (!isInstallAsset && !/^(?:index\.html|app\.js|rest-alarm\.js|workout-voice\.js|styles\.css|hero\.jpg|sportboss\.svg|[a-z-]+\.woff2|exercises\/[a-z0-9-]+\.jpg|exercises\/warmups\/[a-z0-9_-]+\.(?:jpg|mp4))$/.test(name)) fail('Page not found.', 404);
     const file = join(root, name);
     const info = await stat(file).catch(() => null);
     if (!info?.isFile()) fail('Page not found.', 404);
