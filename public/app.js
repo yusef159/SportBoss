@@ -1,3 +1,4 @@
+import { installPullToRefresh } from './pull-to-refresh.js';
 import { createRestAlarm } from './rest-alarm.js';
 import { resolveWorkoutCommand, workoutSetCue } from './workout-voice.js';
 
@@ -1598,6 +1599,14 @@ document.addEventListener('submit', async event => {
   } catch (error) { notify(error.message); }
   finally { busy = false; if (submit) submit.disabled = false; }
 });
+installPullToRefresh({
+  canStart: () => !busy,
+  confirmRefresh: () => {
+    if (!data?.pending && view !== 'settings') return true;
+    return window.confirm('Reload SportBoss? Unsaved changes may be lost. Saved workout progress will be kept.');
+  },
+});
+
 window.addEventListener('hashchange', () => {
   view = metaView();
   render();
