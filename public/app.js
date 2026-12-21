@@ -656,7 +656,7 @@ function applyWorkoutCommand(transcripts, workout) {
   if (!command) {
     const transcript = transcripts[0]?.trim() || '';
     const heard = transcript.length > 150 ? transcript.slice(0, 150) + '…' : transcript;
-    const examples = exercise.timed ? '“complete set” or “30 seconds”' : '“complete set” or “eight reps”';
+    const examples = exercise.timed ? '“complete” or “30 seconds”' : '“complete” or “eight reps”';
     return notify((heard ? 'Heard “' + heard + '”. ' : '') + 'Try ' + examples + '.');
   }
   const complete = app.querySelector('[data-action="complete"]');

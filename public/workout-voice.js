@@ -41,6 +41,7 @@ export function parseWorkoutCommand(transcript) {
   let phrase = transcript.toLowerCase().trim().replace(/(?<=[a-z])-(?=[a-z])/g, ' ')
     .replace(/,(?=\s|[a-z])/g, ' ').replace(/[.!?]$/, '').replace(/\s+/g, ' ').trim()
     .replace(/\bhalf a (?=kilos?\b|kilograms?\b)/g, 'half ');
+  if (/^(?:complete|completed|completing)$/.test(phrase)) return { complete: true };
   const completion = /^(?:(?:complete|completed|finish|end|log) (?:(?:the|this) )?set|set complete)(?: |$)/.exec(phrase);
   const command = { complete: Boolean(completion) };
   if (completion) {

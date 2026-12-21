@@ -22,6 +22,15 @@ test('ambiguous or incomplete speech cannot log a set', () => {
   ]) assert.equal(parseWorkoutCommand(speech), null, speech);
 });
 
+test('a standalone completion word logs the current set', () => {
+  for (const speech of ['Complete', 'Completed.', '  COMPLETING  ']) {
+    assert.deepEqual(resolveWorkoutCommand([speech], false), { complete: true }, speech);
+    assert.deepEqual(resolveWorkoutCommand([speech], true), { complete: true }, speech);
+  }
+  assert.equal(parseWorkoutCommand('completed my workout'), null);
+  assert.equal(parseWorkoutCommand('completing this later'), null);
+});
+
 test('natural completion and rep phrases preserve the difference between editing and saving', () => {
   for (const speech of ['Complete set', 'Completed set', 'Set complete', 'Finish the set', 'Log this set']) {
     assert.deepEqual(parseWorkoutCommand(speech), { complete: true }, speech);
