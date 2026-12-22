@@ -75,6 +75,7 @@ function workoutTiming({ started, finished }) {
 }
 let data, library, exercises, gearOptions, exerciseTypes, exerciseAiConfigured;
 let view = metaView();
+let renderedScreen;
 let busy = false;
 let timer;
 let toastTimer;
@@ -1222,18 +1223,30 @@ function render() {
   if (!data) return;
   restAlarm.schedule(data.pending?.rest_until ?? null);
   app.setAttribute('aria-busy', 'false');
-  if (view === 'library') app.innerHTML = libraryPage();
-  else if (view === 'progress') app.innerHTML = progressPage();
-  else if (view === 'settings') app.innerHTML = settingsPage();
-  else if (recap) {
+  const previousSet = activeKey;
+  const pending = data.pending;
+  let screen = view;
+  if (view === 'home') {
+    if (recap) screen = 'recap';
+    else if (pending?.warmingUp) screen = 'warmup';
+    else if (pending?.started) screen = 'training';
+    else if (pending) screen = 'plan';
+  }
+  if (screen === 'library') app.innerHTML = libraryPage();
+  else if (screen === 'progress') app.innerHTML = progressPage();
+  else if (screen === 'settings') app.innerHTML = settingsPage();
+  else if (screen === 'recap') {
     app.innerHTML = title('Workout complete', labels[recap.kind] + ' session saved.') + '<section class="panel session-panel recap">' +
       recapPanel(recap) + '<footer>' + button('Back to Home', 'clear-recap', 'check') + '</footer></section>';
-  } else if (data.pending?.warmingUp) app.innerHTML = warmupPage(data.pending);
-  else if (data.pending?.started) {
-    app.innerHTML = training(data.pending);
+  } else if (screen === 'warmup') app.innerHTML = warmupPage(pending);
+  else if (screen === 'training') {
+    app.innerHTML = training(pending);
     wireTraining();
-  } else if (data.pending) app.innerHTML = preview(data.pending);
+  } else if (screen === 'plan') app.innerHTML = preview(pending);
   else app.innerHTML = home(document.querySelector('#badge-collection')?.open);
+  app.classList.toggle('screen-enter', screen !== renderedScreen);
+  app.classList.toggle('set-enter', screen === 'training' && screen === renderedScreen && activeKey !== previousSet);
+  renderedScreen = screen;
   if (view === 'progress' || view === 'library') void loadStrength();
   resumeWorkoutVoice();
 }
@@ -1310,8 +1323,10 @@ document.addEventListener('click', async event => {
     return;
   }
   if (action === 'select') {
+    const changed = control.getAttribute('aria-pressed') !== 'true';
     selectedKind = control.dataset.kind;
     render();
+    if (changed) app.querySelector('.hero-copy').classList.add('workout-type-enter');
     document.querySelector('[data-kind="' + selectedKind + '"]')?.focus({ preventScroll: true });
     return;
   }

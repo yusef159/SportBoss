@@ -687,6 +687,45 @@ test('completing a workout returns the weekly goal celebration once', async t =>
   assert.equal(settings.settings.rewardStyle, 'ember');
 });
 
+test('advanced workout and consistency badges count existing history at their thresholds', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'sportboss-badge-milestones-'));
+  const db = openDatabase(directory);
+  t.after(async () => { db.close(); await rm(directory, { recursive: true, force: true }); });
+  saveSettings(db, { ...defaults, goal: 2 });
+  const insert = db.prepare("INSERT INTO workouts(kind,plan,source,started,finished) VALUES('lower','[]','rules',?,?)");
+  const start = Date.parse('2025-01-05T12:00:00Z');
+  const day = 86400000;
+  const milestones = new Map([
+    [9 * 7 + 4, ['50-sessions', 50]],
+    [19 * 7 + 4, ['century-club', 100]],
+    [49 * 7 + 4, ['250-sessions', 250]],
+    [25 * 7 + 1, ['half-year-streak', 26]],
+    [51 * 7 + 1, ['52-goal-weeks', 52]],
+  ]);
+  const earnedDates = new Map();
+  for (let offset = 0; offset < 52 * 7; offset++) {
+    if (offset % 7 >= 5) continue;
+    const finished = start + offset * day;
+    const milestone = milestones.get(offset);
+    const badgeAt = now => overview(db, now).progress.badges.find(badge => badge.id === milestone[0]);
+    if (milestone) {
+      const before = badgeAt(finished - 1);
+      assert.equal(before.progress, milestone[1] - 1, before.id);
+      assert.equal(before.earnedOn, null, before.id);
+    }
+    insert.run(finished - 60000, finished);
+    if (offset % 7 === 1) awardWeeklyGoal(db, 2, finished);
+    if (milestone) {
+      const earned = badgeAt(finished);
+      assert.equal(earned.progress, milestone[1], earned.id);
+      assert.ok(earned.earnedOn, earned.id);
+      earnedDates.set(earned.id, earned.earnedOn);
+    }
+  }
+  const badges = overview(db, start + 55 * 7 * day).progress.badges;
+  for (const [id, date] of earnedDates) assert.equal(badges.find(badge => badge.id === id).earnedOn, date);
+});
+
 test('weight badges require a heavier comparable set in a later completed workout', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'sportboss-badge-weights-'));
   const db = openDatabase(directory);

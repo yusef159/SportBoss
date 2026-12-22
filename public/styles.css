@@ -265,6 +265,11 @@ progress::-moz-progress-bar { background: var(--brand); border-radius: 10px; }
 .stepper { display: flex; gap: 13px; justify-content: center; align-items: center; margin-top: 10px; }
 .stepper strong { min-width: 42px; font-size: 1.85rem; font-variant-numeric: tabular-nums; }
 .rest-banner { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px 14px; padding: 13px; border: 1px solid var(--brand-border); border-radius: 14px; background: linear-gradient(115deg, var(--brand-surface), #1a231c 72%); }
+@property --rest-fill {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 100%;
+}
 .rest-ring { position: relative; isolation: isolate; grid-row: span 2; display: grid; place-items: center; width: 88px; aspect-ratio: 1; border-radius: 50%; background: conic-gradient(var(--rest-accent, var(--brand)) var(--rest-fill, 100%), var(--rest-track, #364b3d) 0); box-shadow: 0 0 18px var(--rest-glow, #68dc8b20); }
 .rest-ring::before { content: ""; position: absolute; z-index: -1; inset: 5px; border-radius: inherit; background: #161e18; }
 .rest-ring strong { color: var(--rest-accent, var(--brand)); font-size: 1.65rem; letter-spacing: -.045em; line-height: 1; font-variant-numeric: tabular-nums; }
@@ -550,6 +555,27 @@ select { border: 1px solid var(--edge); background: var(--panel); min-height: 46
 .recap-badges { margin-top: 14px; padding: 0 12px 12px; border: 1px solid #70542f; border-radius: 12px; background: #2f251a; }
 .weekly-confetti { display: none; }
 @media (prefers-reduced-motion: no-preference) {
+  .screen-enter > :is(.page-title, .training-header),
+  .screen-enter .home-theme > .page-title { animation: content-enter .24s ease-out; }
+  .screen-enter > :not(.page-title, .training-header, .home-theme),
+  .screen-enter .dashboard > :is(.hero, .dashboard-side, .widget) {
+    animation: content-enter .36s cubic-bezier(.2,.75,.25,1) backwards;
+  }
+  .screen-enter .dashboard > .dashboard-side { animation-delay: .07s; }
+  .screen-enter .hero-image { animation: hero-settle .85s cubic-bezier(.16,1,.3,1); }
+  .workout-type-enter > :is(h2, p:not(.ai-status), .hero-metrics),
+  .set-enter :is(.active-exercise, .training-step dd),
+  .badges-widget details[open] > .badge-list { animation: content-enter .26s ease-out; }
+  .set-enter .rest-banner:not([hidden]) { animation: content-enter .3s ease-out; }
+  .rest-ring { transition: --rest-fill .1s linear, box-shadow .25s ease-out; }
+  #dialog[open] { animation: exercise-popup-in .22s ease-out; }
+  #dialog[open]::backdrop { animation: backdrop-enter .22s ease-out; }
+  .type-option,
+  #mobile a { transition: background .18s, border-color .18s, color .18s, transform .18s; }
+  .type-option:active,
+  #mobile a:active { transform: scale(.96); }
+  .hero .button svg { transition: transform .2s ease-out; }
+  .hero .button:is(:hover, :focus-visible) svg { transform: translateX(3px); }
   .exercise-popup-card { animation: exercise-popup-in .2s ease-out; }
   .weekly-confetti { position: absolute; display: block; top: 40px; left: 50%; }
   .weekly-confetti span { position: absolute; width: 7px; height: 11px; border-radius: 2px; background: #ffc46b; animation: weekly-confetti-burst 1s cubic-bezier(.16,.7,.25,1) both; }
@@ -561,6 +587,18 @@ select { border: 1px solid var(--edge); background: var(--panel); min-height: 46
   .badge-celebration .weekly-confetti { top: 65px; z-index: 1; }
   .badge-celebration .weekly-confetti span { animation-duration: 1.25s; animation-delay: .22s; }
   .badge-celebration .weekly-confetti span:nth-child(3n) { animation-delay: .33s; }
+}
+@keyframes content-enter {
+  from { opacity: .45; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes hero-settle {
+  from { transform: scale(1.055); }
+  to { transform: scale(1); }
+}
+@keyframes backdrop-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 @keyframes badge-reveal {
   from { opacity: 0; transform: translateY(12px) scale(.42) rotate(-24deg); }
