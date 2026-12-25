@@ -378,7 +378,7 @@ async function serve(db, request, response, credential, typesafeKey, appState) {
         'Cache-Control': 'private, max-age=86400' });
       return response.end(request.method === 'HEAD' ? undefined : image);
     }
-    if (!isInstallAsset && !/^(?:index\.html|app\.js|pull-to-refresh\.js|rest-alarm\.js|workout-voice\.js|styles\.css|hero\.jpg|sportboss\.svg|[a-z-]+\.woff2|exercises\/[a-z0-9-]+\.jpg|exercises\/warmups\/[a-z0-9_-]+\.(?:jpg|mp4))$/.test(name)) fail('Page not found.', 404);
+    if (!isInstallAsset && !/^(?:index\.html|launch\.js|app\.js|pull-to-refresh\.js|rest-alarm\.js|workout-voice\.js|styles\.css|hero\.jpg|sportboss\.svg|[a-z-]+\.woff2|exercises\/[a-z0-9-]+\.jpg|exercises\/warmups\/[a-z0-9_-]+\.(?:jpg|mp4))$/.test(name)) fail('Page not found.', 404);
     const file = join(root, name);
     const info = await stat(file).catch(() => null);
     if (!info?.isFile()) fail('Page not found.', 404);

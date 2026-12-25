@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-launching>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -9,12 +9,89 @@
   <link rel="icon" href="/sportboss.svg" type="image/svg+xml" sizes="any">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/styles.css">
-  <script type="module" src="/app.js"></script>
+  <link rel="preload" href="/styles.css" as="style">
+  <link rel="modulepreload" href="/app.js">
+  <script type="module" src="/launch.js"></script>
+  <style>
+    html[data-launching] { background: #111211; }
+    html[data-launching] body > :not(#app-launch) { visibility: hidden; }
+    #app-launch {
+      --launch-bg: #111211;
+      --launch-text: #f4f3ef;
+      --launch-accent: #68dc8b;
+      --launch-ring: #345940;
+      position: fixed;
+      inset: 0;
+      z-index: 10000;
+      display: grid;
+      place-items: center;
+      overflow: auto;
+      padding: 1.5rem;
+      background: var(--launch-bg);
+      color: var(--launch-text);
+      font: 1rem/1.5 system-ui, sans-serif;
+      text-align: center;
+      box-sizing: border-box;
+    }
+    #app-launch .launch-icon {
+      position: relative;
+      display: grid;
+      place-items: center;
+      inline-size: 6rem;
+      block-size: 6rem;
+      margin: 0 auto 1.25rem;
+    }
+    #app-launch .launch-icon::before,
+    #app-launch .launch-icon::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border: 2px solid var(--launch-ring);
+      border-radius: 50%;
+    }
+    #app-launch .launch-icon::after {
+      border-color: var(--launch-accent);
+      animation: launch-pulse 1.6s ease-out infinite;
+    }
+    #app-launch img { display: block; border-radius: .85rem; }
+    #app-launch p { margin: .25rem 0 0; }
+    #app-launch .launch-name { font-size: 1.35rem; font-weight: 700; }
+    #app-launch a { color: var(--launch-accent); text-decoration: underline; }
+    #app-launch .launch-recovery {
+      visibility: hidden;
+      animation: launch-reveal 0s step-end 10s forwards;
+    }
+    #app-launch[data-failed] .launch-recovery { visibility: visible; animation: none; }
+    #app-launch[data-failed] .launch-wait,
+    #app-launch[data-failed] .launch-icon::after { display: none; }
+    @keyframes launch-pulse {
+      from { transform: scale(.88); opacity: .84; }
+      to { transform: scale(1.18); opacity: 0; }
+    }
+    @keyframes launch-reveal { to { visibility: visible; } }
+    @media (prefers-reduced-motion: reduce) {
+      #app-launch .launch-icon::after { animation: none; }
+    }
+  </style>
 </head>
 <body>
+  <div id="app-launch" data-failure="Could not open SportBoss.">
+    <div>
+      <div class="launch-icon" aria-hidden="true"><img src="/sportboss.svg" alt="" width="56" height="56"></div>
+      <p class="launch-name">SportBoss</p>
+      <p id="launch-message" role="status"><span class="launch-wait">Loading…</span></p>
+      <div class="launch-recovery">
+      <p class="launch-wait" role="status">Taking longer than expected.</p>
+        <a id="launch-reload" href="">Reload</a>
+      </div>
+      <noscript>
+        <style>#app-launch .launch-wait, #app-launch .launch-recovery, #app-launch .launch-icon::after { display: none; }</style>
+        <p>Enable JavaScript and reload to open SportBoss.</p>
+      </noscript>
+    </div>
+  </div>
   <header id="header"></header>
-  <main id="app" aria-busy="true"><p class="loading">Loading your training hub…</p></main>
+  <main id="app" aria-busy="true"></main>
   <nav id="mobile" aria-label="Mobile navigation"></nav>
   <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
   <div id="notice" role="status" aria-live="polite"></div>
